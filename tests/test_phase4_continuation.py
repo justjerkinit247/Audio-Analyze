@@ -76,6 +76,31 @@ class ClockTests(unittest.TestCase):
                 "event":"execution_error","node_id":"gate","node_type":"AAOASMOMotionLoop",
                 "exception_type":"ValueError","exception_message":"fixture error"})
 
+    def test_terminal_history_observed_after_queue_exit(self):
+        windows = request_clock(LTX,4,2,24,48000)
+        config = dict(fps=24,attempts=1,windows=windows)
+        history_reads = []
+        def server(base,path,data=None):
+            if path=="/queue":
+                return dict(queue_pending=[],queue_running=[])
+            if path=="/prompt":
+                return dict(prompt_id="race")
+            history_reads.append(path)
+            if len(history_reads)==2:
+                return {"race":{"status":{"status_str":"error","messages":[
+                    ["execution_error",{"node_id":"gate","exception_message":"terminal failure"}]
+                ]}}}
+            return {}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(continuation,"accepted",return_value=[{"window":windows[0]}]), \
+                 patch.object(continuation,"rpc",side_effect=server), patch.object(continuation.time,"sleep"):
+                continuation.coordinate(root,config,"key","offline")
+            status = json.loads((root/"status.json").read_text())
+            self.assertEqual(len(history_reads),2)
+            self.assertEqual(status["prompt_id"],"race")
+            self.assertEqual(status["execution_failure"]["exception_message"],"terminal failure")
+
     def test_single_attempt_defaults(self):
         self.assertEqual(continuation.Continuous.INPUT_TYPES()["required"]["attempts"][1]["default"],1)
         root = Path(__file__).resolve().parents[1]/"comfy"/"workflows"
