@@ -16,6 +16,16 @@ The preserved `asmo-coordinate-repair.patch` can be enabled with `python install
 
 The read-only runtime check accepts local fixture paths via `--audio-path`, `--seed-paths`, `--repo-path`, and `--python-path` (optional `--lyrics-path`). It does not modify the portable API JSON. Use an audio fixture at least four seconds long. GitHub Actions separately runs offline contracts and a CPU media job with real synthetic video/audio encoding; neither calls ComfyUI or a paid API.
 
+## Experimental beat-conditioned child graph
+
+The default remains `prompt_only`. The separate `GTRG ASMO Beat Guide Experimental API.json` selects `beat_accent_ic_lora`, two scenes in four seconds at 24 FPS, one render attempt. It requires the previously installed local ComfyUI-LTXVideo nodes and `ltx-2.3-22b-ic-lora-motion-track-control-ref0.5.safetensors`. No download, cloud request or generation is initiated by installation or CI.
+
+The guide takes each validated Gemma foreground box and the original output-relative ASMO cue times. It produces distinct subject-center tracks, with modest downward accents at the quantized cue frames plus the one-frame continuation offset. Boundary cues that cannot fit an accent are recorded and excluded. It fails if no interior cue or confident subject is available. This is an experimental beat-accent template, not semantic choreography, hand/pose tracking or arbitrary narrative motion.
+
+The child graph feeds the track video into the IC-LoRA guide, connects both conditioning outputs and the guided video latent to the actual sampler, then crops guide latents before decoding. The guided canvas is 320x576 (divisible by 64 for the half-resolution reference); the final frames return to 288x512. Seed scaling uses stretch, not crop, to preserve normalized subject coordinate mapping. Guide strength 0.85 is an experimental starting point. The original audio path and native baseline recipe are unchanged.
+
+Accepted scene receipts distinguish the requested guide coordinates from the existing optical-flow beat screen, including whether a timing edit occurred. A passing screen is not proof of semantic gestures or conditioning causality; a controlled baseline/guided comparison and operator visual review are required. The guided runtime check loads the installed LTXVideo package and validates the selected graph without rendering. Guided retry expansion is intentionally disabled until its capture contract is verified on the workstation. The repository CI verifies the CPU node and graph connections, not the GPU conditioning behavior.
+
 ## Timing and resources
 
 The initial production profile exposes the recovered 288 × 512 native LTX 2.3 recipe at 24 FPS. The existing planner supports 2–20 seconds per scene. The workstation measurement covers a 57-frame generation. Longer durations within the allowed model and planner limits still need hardware testing. The adapter rejects unverified model/FPS selections.
