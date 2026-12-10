@@ -49,13 +49,14 @@ HOOKS = {
                 images = trim(images, w)
         offset = 0 if "phase4" in plan else first''')],
     "ComfyUI_AudioAnalyze_RenderBridge/asmo_loop.py": [
-        ("def verify_positive_route(nodes, scene_source, plan):\n    return learning_module(plan).verify_positive_route(nodes,scene_source)", """from .phase4.motion import GUIDED_CAPTURE_TYPES, GUIDED, verify_guided_route
+        ("def verify_positive_route(nodes, scene_source, plan):\n    return learning_module(plan).verify_positive_route(nodes,scene_source)", """from .phase4.motion import GUIDED_CAPTURE_TYPES, GUIDED_PROFILES, verify_guided_route
 CLONE_TYPES.update(GUIDED_CAPTURE_TYPES)
 
 
 def verify_positive_route(nodes, scene_source, plan):
-    if plan.get('phase4', {}).get('motion_profile') == GUIDED:
-        return verify_guided_route(nodes, scene_source)
+    profile = plan.get('phase4', {}).get('motion_profile')
+    if profile in GUIDED_PROFILES:
+        return verify_guided_route(nodes, scene_source, profile)
     return learning_module(plan).verify_positive_route(nodes,scene_source)"""),
         ("receipt=module.verify_prompt_audit(prepared, scene)", """audit_scene = scene
         if 'phase4' in plan:
@@ -117,6 +118,8 @@ def install(custom, *, repair_coordinates=False):
         value = value.replace("\r\n","\n")
         if repair_coordinates and relative.endswith("/pipeline_worker.py"):
             value = coordinate_repair(value,HERE/"asmo-coordinate-repair.patch")
+        if relative.endswith("/asmo_loop.py"):
+            value = value.replace("from .phase4.motion import GUIDED_CAPTURE_TYPES, GUIDED, verify_guided_route\nCLONE_TYPES.update(GUIDED_CAPTURE_TYPES)\n\n\ndef verify_positive_route(nodes, scene_source, plan):\n    if plan.get('phase4', {}).get('motion_profile') == GUIDED:\n        return verify_guided_route(nodes, scene_source)\n    return learning_module(plan).verify_positive_route(nodes,scene_source)","from .phase4.motion import GUIDED_CAPTURE_TYPES, GUIDED_PROFILES, verify_guided_route\nCLONE_TYPES.update(GUIDED_CAPTURE_TYPES)\n\n\ndef verify_positive_route(nodes, scene_source, plan):\n    profile = plan.get('phase4', {}).get('motion_profile')\n    if profile in GUIDED_PROFILES:\n        return verify_guided_route(nodes, scene_source, profile)\n    return learning_module(plan).verify_positive_route(nodes,scene_source)")
         for old,new in pairs:
             if new in value:
                 continue
@@ -127,7 +130,7 @@ def install(custom, *, repair_coordinates=False):
         edits[path] = value.replace("\n",newline).encode()
     package = custom/"ComfyUI_AudioAnalyze_RenderBridge"/"phase4"
     package.mkdir(exist_ok=True)
-    for name in ("timeline.py","storage.py","continuation.py","motion.py","native_recipe.json"):
+    for name in ("timeline.py","storage.py","continuation.py","motion.py","semantic_motion.py","native_recipe.json"):
         edits[package/name] = (HERE/name).read_bytes()
     backup = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     for path,data in edits.items():
