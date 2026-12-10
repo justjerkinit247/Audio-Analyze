@@ -52,12 +52,15 @@ async def check(comfy_path, packages, api, overrides=None):
             raise RuntimeError((title,reason,errors))
         print(f"{title} validated: {len(g)} nodes, targets {outputs}")
     loop = sys.modules[registered["AAOASMOMotionLoop"].__module__]
-    render = loop.capture_recipe(DynamicPrompt(recipe),"gate",config)
+    capture_plan = dict(config,phase4={"motion_profile":profile}) if profile == graph_module.GUIDED else config
+    render = loop.capture_recipe(DynamicPrompt(recipe),"gate",capture_plan)
     if profile == graph_module.BASELINE:
         retry = loop.retry_graph(dict(recipe=render,attempt=2,context={},seed_image=None),2)
         print(f"native positive route and {len(retry['expand'])} retry expansion nodes verified")
     else:
-        print("Guided prompt capture checked; retry expansion intentionally disabled")
+        if not render["positive_route"].get("guide_route"):
+            raise RuntimeError("Installed gate did not audit the guided conditioning path")
+        print("Guided prompt and conditioning capture checked; retry expansion intentionally disabled")
     import torch
     from comfy_extras.nodes_audio import load
     from unittest.mock import patch
