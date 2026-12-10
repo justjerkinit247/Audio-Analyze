@@ -117,6 +117,70 @@ class BeatTracks:
         return json.dumps(tracks),json.dumps(receipt)
 
 
+GUIDED_CAPTURE_TYPES = frozenset({"ImageScale","AAOBeatTracks","LTXVDrawTracks",
+                                 "LTXAddVideoICLoRAGuide","LTXICLoRALoaderModelOnly",
+                                 "LTXVCropGuides"})
+
+
+def verify_guided_route(nodes, scene_source):
+    """Audit the captured execution path, including the guide, not just its text encoder."""
+    def only(kind):
+        ids = [i for i,n in nodes.items() if n["class_type"] == kind]
+        if len(ids) != 1:
+            raise ValueError(f"Guided capture requires exactly one {kind}")
+        return ids[0]
+
+    def require(dest, port, origin, slot=0):
+        if nodes[dest]["inputs"].get(port) != [origin,slot]:
+            raise ValueError(f"Guided capture disconnected: {dest}.{port}")
+
+    guider = only("CFGGuider")
+    guide = only("LTXAddVideoICLoRAGuide")
+    draw = only("LTXVDrawTracks")
+    tracks = only("AAOBeatTracks")
+    lora = only("LTXICLoRALoaderModelOnly")
+    condition = only("LTXVConditioning")
+    sampler = only("SamplerCustomAdvanced")
+    concat = only("LTXVConcatAVLatent")
+    separate = only("LTXVSeparateAVLatent")
+    crop = only("LTXVCropGuides")
+    decoder = only("VAEDecodeTiled")
+    image_latent = only("LTXVImgToVideoInplace")
+    empty = only("EmptyLTXVLatentVideo")
+    for dest,port,origin,slot in (
+        (tracks,"render_context",scene_source,7),(tracks,"frames",scene_source,3),
+        (empty,"length",scene_source,3),(draw,"tracks",tracks,0),
+        (guide,"image",draw,0),(guide,"latent",image_latent,0),
+        (guide,"latent_downscale_factor",lora,1),(guide,"positive",condition,0),
+        (guide,"negative",condition,1),(guider,"positive",guide,0),
+        (guider,"negative",guide,1),(guider,"model",lora,0),
+        (concat,"video_latent",guide,2),(sampler,"guider",guider,0),
+        (sampler,"latent_image",concat,0),(separate,"av_latent",sampler,0),
+        (crop,"positive",guide,0),(crop,"negative",guide,1),
+        (crop,"latent",separate,0),(decoder,"samples",crop,2),
+        (image_latent,"latent",empty,0),
+    ):
+        require(dest,port,origin,slot)
+    canvas = (nodes[empty]["inputs"].get("width"),nodes[empty]["inputs"].get("height"))
+    for ident in (draw,tracks):
+        if (nodes[ident]["inputs"].get("width"),nodes[ident]["inputs"].get("height")) != canvas:
+            raise ValueError("Guided capture canvas mismatch")
+    if canvas != (WIDTH,HEIGHT) or nodes[lora]["inputs"].get("lora_name") != LORA:
+        raise ValueError("Guided capture model or canvas changed")
+    if nodes[guide]["inputs"].get("strength",0) <= 0 or nodes[lora]["inputs"].get("strength_model",0) <= 0:
+        raise ValueError("Guided capture motion conditioning disabled")
+    link = nodes[condition]["inputs"].get("positive")
+    if not isinstance(link,list) or len(link)!=2 or link[1]!=0:
+        raise ValueError("Guided capture invalid text encoder link")
+    encoder = link[0]
+    if nodes.get(encoder,{}).get("class_type")!="CLIPTextEncode":
+        raise ValueError("Guided capture missing text encoder")
+    require(encoder,"text",scene_source,1)
+    return dict(status="verified",positive_encoder=encoder,
+                route=[guider,guide,condition,encoder],source_node=scene_source,source_slot=1,
+                guide_route=[sampler,concat,guide,draw,tracks],motion_measured=False)
+
+
 def add_motion_route(recipe):
     """Modify only the explicitly selected experimental child graph."""
     def node(typ, **inputs):
