@@ -11,6 +11,7 @@ import uuid
 from .storage import (accepted, assemble, atomic_json, digest, load, save_scene,
                       validate_audio_length, verify_input_hashes)
 from .timeline import LTX, request_clock
+from .motion import BASELINE, GUIDED, BeatTracks, add_motion_route, cue_times
 
 HERE = Path(__file__).parent
 LOCK = threading.Lock()
@@ -47,6 +48,13 @@ def graph(config, root, index):
                                 ("25","video_latent",["23",0])):
         if recipe[ident]["inputs"].get(port) != expected:
             raise ValueError(f"Incompatible native latent or seed connection at {ident}.{port}")
+    profile = config.get("motion_profile", BASELINE)
+    if profile == GUIDED:
+        if config["attempts"] != 1:
+            raise ValueError("Guided motion requires exactly one render attempt until retry capture is verified")
+        return add_motion_route(recipe)
+    if profile != BASELINE:
+        raise ValueError("Unknown motion profile")
     return recipe
 
 
@@ -154,14 +162,17 @@ class Continuous:
                 "fps":("INT",{"default":24,"min":1,"max":120}),
                 "scenes":("INT",{"default":2,"min":1,"max":20}),
                 "attempts":("INT",{"default":1,"min":1,"max":4}),
-                "run_name":("STRING",{"default":"phase4-preview"})}}
+                "run_name":("STRING",{"default":"phase4-preview"})},
+                "optional":{"motion_profile":([BASELINE,GUIDED],{"default":BASELINE})}}
 
-    def execute(self, inputs, model, duration, fps, scenes, attempts, run_name):
+    def execute(self, inputs, model, duration, fps, scenes, attempts, run_name, motion_profile=BASELINE):
         import av
         import folder_paths
         from server import PromptServer
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}",run_name) or len(inputs["seeds"]) != 1:
             raise ValueError("Supply one identity seed and an alphanumeric run name")
+        if motion_profile not in (BASELINE,GUIDED) or (motion_profile == GUIDED and attempts != 1):
+            raise ValueError("Unknown motion profile or guided motion requires one render attempt")
         root = Path(folder_paths.get_output_directory()).resolve()/"ASMO_1_4"/run_name
         root.mkdir(parents=True,exist_ok=True)
         with av.open(inputs["audio"]) as container:
@@ -175,6 +186,7 @@ class Continuous:
                       windows=windows,adapter_hashes={p.name:digest(p) for p in
                       [*HERE.glob("*.py"),HERE/"native_recipe.json",HERE.parent/"asmo_loop.py",
                        HERE.parent/"nodes.py",HERE.parent/"pipeline_worker.py"]})
+        config["motion_profile"] = motion_profile
         validate_audio_length(inputs["audio"], rate, windows[-1]["audio_end"])
         verify_input_hashes(config["input_hashes"])
         source = Path(inputs["repo"])/"src"/"audio_analyze"
@@ -238,6 +250,8 @@ class Plan:
                               identity=c["inputs"]["seeds"][0],model=c["model"],
                               history=[dict(index=r["window"]["index"],prompt=r["review"]["positive_sent_to_ltx"],
                                             observation=r["review"].get("gemma_review")) for r in rows])
+        if c.get("motion_profile",BASELINE) == GUIDED:
+            plan["phase4"]["motion_cues"] = cue_times(scene)
         return (plan,)
 
 
@@ -250,9 +264,10 @@ class Save:
     @classmethod
     def INPUT_TYPES(cls):
         return {"required":dict(images=("IMAGE",),context=("AAO_RENDER_CONTEXT",),timing=("STRING",),
-                                directory=("STRING",),index=("INT",{"min":1}))}
+                                directory=("STRING",),index=("INT",{"min":1})),
+                "optional":{"motion_receipt":("STRING",{"forceInput":True})}}
 
-    def execute(self,images,context,timing,directory,index):
+    def execute(self,images,context,timing,directory,index,motion_receipt=None):
         root = run_root(directory)
         meta = context["plan"]["phase4"]
         manifest = load(root/"manifest.json")
@@ -260,13 +275,22 @@ class Save:
         windows = manifest["config"]["windows"]
         if not 1 <= index <= len(windows) or directory != meta["root"] or meta["window"] != windows[index-1]:
             raise ValueError("Invalid accepted scene context")
+        guided = manifest["config"].get("motion_profile",BASELINE) == GUIDED
+        if guided != (motion_receipt is not None):
+            raise ValueError("Motion guide receipt missing or unexpected")
+        planned_guide = json.loads(motion_receipt) if guided else None
+        if guided and (planned_guide["profile"] != GUIDED or
+                       planned_guide["guide_frames"] != meta["window"]["generated"]):
+            raise ValueError("Motion guide receipt does not match scene")
         import torch
         peak = torch.cuda.max_memory_allocated() if torch.cuda.is_available() else None
         save_scene(root/f"scene_{index:03}",images,meta["fps"],manifest["key"],meta["window"],
                    context["asmo_review"],dict(seconds=time.time()-meta["started"],timing=json.loads(timing),
                    peak_torch_cuda_allocated_bytes=peak,model_reload_seconds=None,
-                   source_plan=context["plan"]["plan_path"],identity=meta["identity"]))
+                   source_plan=context["plan"]["plan_path"],identity=meta["identity"],
+                   planned_motion_guide=planned_guide))
         return ()
 
 
-NODES = {"AAOContinuous":Continuous,"AAOContinuationPlan":Plan,"AAOContinuationSave":Save}
+NODES = {"AAOContinuous":Continuous,"AAOContinuationPlan":Plan,"AAOContinuationSave":Save,
+         "AAOBeatTracks":BeatTracks}
