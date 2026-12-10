@@ -40,7 +40,7 @@ async def check(comfy_path, packages, api, overrides=None):
     if len(operator) != 1:
         raise ValueError("Expected exactly one AAOContinuous node")
     profile = operator[0].get("motion_profile",graph_module.BASELINE)
-    if profile == graph_module.GUIDED:
+    if profile in graph_module.GUIDED_PROFILES:
         package = packages/"ComfyUI-LTXVideo"
         if not package.is_dir() or not await nodes.load_custom_node(str(package)):
             raise RuntimeError("Guided check requires installed ComfyUI-LTXVideo")
@@ -52,7 +52,7 @@ async def check(comfy_path, packages, api, overrides=None):
             raise RuntimeError((title,reason,errors))
         print(f"{title} validated: {len(g)} nodes, targets {outputs}")
     loop = sys.modules[registered["AAOASMOMotionLoop"].__module__]
-    capture_plan = dict(config,phase4={"motion_profile":profile}) if profile == graph_module.GUIDED else config
+    capture_plan = dict(config,phase4={"motion_profile":profile}) if profile in graph_module.GUIDED_PROFILES else config
     render = loop.capture_recipe(DynamicPrompt(recipe),"gate",capture_plan)
     if profile == graph_module.BASELINE:
         retry = loop.retry_graph(dict(recipe=render,attempt=2,context={},seed_image=None),2)
