@@ -34,3 +34,20 @@ jobs:
           python -m json.tool comfy/phase4/native_recipe.json > /dev/null
       - name: Run CPU-only contract and integrity tests
         run: python -m unittest discover -s tests -p test_phase4_continuation.py -v
+
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU media dependencies
+        run: |
+          python -m pip install --disable-pip-version-check av imageio-ffmpeg numpy pillow
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Exercise actual synthetic MP4 assembly
+        run: |
+          python -c "import av, imageio_ffmpeg, numpy, torch, PIL; assert not torch.cuda.is_available()"
+          python -m unittest discover -s tests -p test_phase4_continuation.py -v
