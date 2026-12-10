@@ -119,7 +119,7 @@ def install(custom, *, repair_coordinates=False):
         edits[path] = value.replace("\n",newline).encode()
     package = custom/"ComfyUI_AudioAnalyze_RenderBridge"/"phase4"
     package.mkdir(exist_ok=True)
-    for name in ("timeline.py","storage.py","continuation.py","native_recipe.json"):
+    for name in ("timeline.py","storage.py","continuation.py","motion.py","native_recipe.json"):
         edits[package/name] = (HERE/name).read_bytes()
     backup = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     for path,data in edits.items():
