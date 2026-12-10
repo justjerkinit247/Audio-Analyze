@@ -210,6 +210,35 @@ class MotionRouteTests(unittest.TestCase):
         self.assertFalse(measured_guide_evidence(plan,review,w,24)["optical_flow_screen_passed"])
         self.assertEqual(measured_guide_evidence(plan,{},w,24)["measurement_status"],"unverified")
 
+    def test_motion_lora_preflight_reads_header_without_loading_weights(self):
+        from phase4.motion import reference_downscale, LORA
+        import struct
+        from types import ModuleType
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/LORA
+            def write(metadata):
+                header=json.dumps({"__metadata__":metadata}).encode()
+                p.write_bytes(struct.pack("<Q",len(header))+header)
+            write({"reference_downscale_factor":"2"})
+            self.assertEqual(reference_downscale(p),2)
+            paths=ModuleType("folder_paths")
+            paths.get_full_path=Mock(return_value=str(p))
+            with patch.dict(sys.modules,{"folder_paths":paths}):
+                self.assertEqual(continuation.guided_model_preflight(),2)
+                paths.get_full_path.assert_called_once_with("loras",LORA)
+                paths.get_full_path.return_value=None
+                with self.assertRaisesRegex(ValueError,"model is missing"):
+                    continuation.guided_model_preflight()
+            for metadata in ({},{"reference_downscale_factor":"1"},
+                             {"reference_downscale_factor":"NaN"}):
+                write(metadata)
+                with self.assertRaises(ValueError):
+                    reference_downscale(p)
+            p.write_bytes(struct.pack("<Q",1000)+b"{}")
+            with self.assertRaisesRegex(ValueError,"header length"):
+                reference_downscale(p)
+
     def test_captured_route_requires_live_motion_and_gemma_conditioning(self):
         from phase4.motion import GUIDED, GUIDED_CAPTURE_TYPES, verify_guided_route
         import copy
