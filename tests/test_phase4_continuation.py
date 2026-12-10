@@ -120,6 +120,23 @@ class ClockTests(unittest.TestCase):
         ]}}),{"event":"execution_interrupted","node_id":"7"})
 
 
+class RuntimeFixtureTests(unittest.TestCase):
+    def test_portable_workflow_requires_local_paths_without_mutating_file(self):
+        from phase4.check_runtime import operator_graph
+        api = (Path(__file__).resolve().parents[1]/"comfy"/"workflows"/
+               "GTRG ASMO Final LTX 2.3 Native Local Version 1.4 API.json")
+        original = api.read_bytes()
+        with self.assertRaisesRegex(ValueError,"local fixture paths"):
+            operator_graph(api)
+        overrides = dict(audio_path="fixture.wav",seed_paths="fixture.png",
+                         repo_path="repo",python_path="python")
+        graph = operator_graph(api,overrides)
+        for key,value in overrides.items():
+            self.assertEqual(graph["1"]["inputs"][key],value)
+        self.assertEqual(graph["2"]["inputs"]["attempts"],1)
+        self.assertEqual(api.read_bytes(),original)
+
+
 class InputIntegrityTests(unittest.TestCase):
     def test_mutated_source_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
