@@ -1,0 +1,36 @@
+name: GTRG Phase 4 CPU checks
+
+on:
+  push:
+    branches: [feature/asmo-phase4-v1.4]
+    paths:
+      - 'comfy/phase4/**'
+      - 'comfy/workflows/**'
+      - 'tests/test_phase4_continuation.py'
+      - '.github/workflows/gtrg-phase4-cpu.yml'
+  pull_request:
+    paths:
+      - 'comfy/phase4/**'
+      - 'comfy/workflows/**'
+      - 'tests/test_phase4_continuation.py'
+      - '.github/workflows/gtrg-phase4-cpu.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile Phase 4 and validate workflow JSON
+        run: |
+          python -m compileall -q comfy/phase4 tests/test_phase4_continuation.py
+          python -m json.tool comfy/phase4/native_recipe.json > /dev/null
+      - name: Run CPU-only contract and integrity tests
+        run: python -m unittest discover -s tests -p test_phase4_continuation.py -v
