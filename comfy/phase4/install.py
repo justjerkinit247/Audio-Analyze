@@ -19,19 +19,7 @@ HOOKS = {
             waveform, sample_rate = audio_window(audio_path,w["audio_start"],w["audio_end"],meta["rate"])
         else:
             waveform, sample_rate = load(str(audio_path))'''),
-        ('        if first + samples > waveform.shape[-1]:', '''        if "phase4" in plan:
-            from .phase4.timeline import trim
-            meta = plan["phase4"]
-            w = meta["window"]
-            if sample_rate != meta["rate"]:
-                raise ValueError("Soundtrack sample rate changed")
-            first, samples = w["audio_start"], w["audio_end"] - w["audio_start"]
-            if "asmo_review" in render_context:
-                if len(images) != count or render_context["asmo_review"]["decision"] != "accept":
-                    raise ValueError("Invalid accepted scene")
-            else:
-                images = trim(images, w)
-        offset = 0 if "phase4" in plan else first
+        ('        if first + samples > waveform.shape[-1]:', '''        offset = 0 if "phase4" in plan else first
         if offset + samples > waveform.shape[-1]:'''),
         ('waveform[:, first:first + samples]', 'waveform[:, offset:offset + samples]'),
         ("return core.select_scene(plan, clip_index)",
@@ -45,7 +33,19 @@ HOOKS = {
                     render_frames=w["generated"], output_frames=w["count"], output_seconds=w["count"]/fps,
                     trimmed_seconds=w["trailing"]/fps, motion_sync_verified=False)
     window = scene["scene"]'''),
-    ],
+        ('        offset = 0 if "phase4" in plan else first', '''        if "phase4" in plan:
+            from .phase4.timeline import trim
+            meta = plan["phase4"]
+            w = meta["window"]
+            if sample_rate != meta["rate"]:
+                raise ValueError("Soundtrack sample rate changed")
+            first, samples = w["audio_start"], w["audio_end"] - w["audio_start"]
+            if "asmo_review" in render_context:
+                if len(images) != count or render_context["asmo_review"]["decision"] != "accept":
+                    raise ValueError("Invalid accepted scene")
+            else:
+                images = trim(images, w)
+        offset = 0 if "phase4" in plan else first''')],
     "ComfyUI_AudioAnalyze_RenderBridge/asmo_loop.py": [
         ("receipt=module.verify_prompt_audit(prepared, scene)", """audit_scene = scene
         if 'phase4' in plan:
