@@ -102,15 +102,18 @@ def coordinate(root, config, key, base):
             while True:
                 time.sleep(3)
                 item = rpc(base,"/history/"+job).get(job)
-                if item is not None:
-                    if item["status"]["status_str"] != "success":
-                        failure = execution_failure(item)
-                        raise RuntimeError(f"Scene {index} failed. See ComfyUI history {job}")
-                    break
-                queue = rpc(base,"/queue")
-                if not any(j[1]==job for j in queue["queue_running"]+queue["queue_pending"]):
-                    if not rpc(base,"/history/"+job).get(job):
+                if item is None:
+                    queue = rpc(base,"/queue")
+                    if any(j[1]==job for j in queue["queue_running"]+queue["queue_pending"]):
+                        continue
+                    # The job can finish between history and queue snapshots.
+                    item = rpc(base,"/history/"+job).get(job)
+                    if item is None:
                         raise RuntimeError(f"Scene {index} was cancelled or its history was cleared")
+                if item["status"]["status_str"] != "success":
+                    failure = execution_failure(item)
+                    raise RuntimeError(f"Scene {index} failed. See ComfyUI history {job}")
+                break
             rows = accepted(root,key,config["windows"])
             if len(rows) != index:
                 raise RuntimeError("Child finished without its accepted checkpoint")
@@ -212,7 +215,7 @@ class Plan:
         manifest = load(root/"manifest.json")
         c = manifest["config"]
         rows = accepted(root,manifest["key"],c["windows"])
-        if index != len(rows)+1:
+        if not 1 <= index <= len(c["windows"]) or index != len(rows)+1:
             raise ValueError("Scene order changed")
         w = c["windows"][index-1]
         inputs = c["inputs"].copy()
@@ -254,7 +257,8 @@ class Save:
         meta = context["plan"]["phase4"]
         manifest = load(root/"manifest.json")
         verify_input_hashes(manifest["config"]["input_hashes"])
-        if directory != meta["root"] or meta["window"] != manifest["config"]["windows"][index-1]:
+        windows = manifest["config"]["windows"]
+        if not 1 <= index <= len(windows) or directory != meta["root"] or meta["window"] != windows[index-1]:
             raise ValueError("Invalid accepted scene context")
         import torch
         peak = torch.cuda.max_memory_allocated() if torch.cuda.is_available() else None
