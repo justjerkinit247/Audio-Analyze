@@ -4,6 +4,8 @@ from datetime import datetime
 import argparse
 import shutil
 import os
+import subprocess
+import tempfile
 
 HERE = Path(__file__).parent
 HOOKS = {
@@ -73,13 +75,40 @@ HOOKS = {
 }
 
 
-def install(custom):
+def coordinate_repair(value, patch_path):
+    """Apply the preserved worker patch to a scratch copy, or recognize it already applied."""
+    with tempfile.TemporaryDirectory() as scratch:
+        worker = Path(scratch)/"pipeline_worker.py"
+        worker.write_bytes(value.encode("utf-8"))
+        patch = str(Path(patch_path).resolve())
+        def run(*args):
+            return subprocess.run(["git","apply",*args,patch],cwd=scratch,
+                                  capture_output=True,text=True,check=False)
+        try:
+            if run("--reverse","--check").returncode == 0:
+                return value
+            check = run("--check")
+            if check.returncode != 0:
+                raise ValueError("Coordinate repair does not match installed worker: "+check.stderr.strip())
+            result = run()
+            if result.returncode != 0:
+                raise ValueError("Coordinate repair failed in scratch copy: "+result.stderr.strip())
+        except FileNotFoundError as exc:
+            raise ValueError("Git is required for the optional coordinate repair") from exc
+        repaired = worker.read_bytes().decode("utf-8")
+        compile(repaired,"pipeline_worker.py","exec")
+        return repaired
+
+
+def install(custom, *, repair_coordinates=False):
     edits = {}
     for relative, pairs in HOOKS.items():
         path = custom/relative
         value = path.read_bytes().decode("utf-8")
         newline = "\r\n" if "\r\n" in value else "\n"
         value = value.replace("\r\n","\n")
+        if repair_coordinates and relative.endswith("/pipeline_worker.py"):
+            value = coordinate_repair(value,HERE/"asmo-coordinate-repair.patch")
         for old,new in pairs:
             if new in value:
                 continue
@@ -106,4 +135,7 @@ def install(custom):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("custom_nodes",type=Path)
-    install(parser.parse_args().custom_nodes)
+    parser.add_argument("--coordinate-repair",action="store_true",
+                        help="Apply the preserved Gemma patch only when source context matches")
+    args = parser.parse_args()
+    install(args.custom_nodes,repair_coordinates=args.coordinate_repair)
