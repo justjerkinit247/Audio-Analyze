@@ -10,6 +10,12 @@ To resume after a restart, submit the same workflow with the same run name and i
 
 The adapter extends the existing local RenderBridge and orchestration worker. The installer checks for the expected source fragments, compiles the edited modules and backs up each changed file. To reproduce installation, run `python install.py <ComfyUI/custom_nodes>` from this directory, then load the editor JSON in ComfyUI after a restart. The accompanying API JSON is the operator submission for API clients. Both require the existing workstation model files, Python environments, RenderBridge, ASMO feedback modules and local Gemma.
 
+### Optional Gemma coordinate repair and diagnostics
+
+The preserved `asmo-coordinate-repair.patch` can be enabled with `python install.py <ComfyUI/custom_nodes> --coordinate-repair`. The installer checks and applies it against a scratch copy of the local worker with Git, recognizes an already-applied patch when its reverse context matches, and stops before writing installed files if the patch or hooks do not match. This remains opt-in until verified against the actual workstation worker; it does not alter the native render recipe.
+
+The read-only runtime check accepts local fixture paths via `--audio-path`, `--seed-paths`, `--repo-path`, and `--python-path` (optional `--lyrics-path`). It does not modify the portable API JSON. Use an audio fixture at least four seconds long. GitHub Actions separately runs offline contracts and a CPU media job with real synthetic video/audio encoding; neither calls ComfyUI or a paid API.
+
 ## Timing and resources
 
 The initial production profile exposes the recovered 288 × 512 native LTX 2.3 recipe at 24 FPS. The existing planner supports 2–20 seconds per scene. The workstation measurement covers a 57-frame generation. Longer durations within the allowed model and planner limits still need hardware testing. The adapter rejects unverified model/FPS selections.
