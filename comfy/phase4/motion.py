@@ -8,6 +8,30 @@ WIDTH, HEIGHT = 320, 576
 LORA = "ltx-2.3-22b-ic-lora-motion-track-control-ref0.5.safetensors"
 
 
+def reference_downscale(path):
+    """Inspect safetensors metadata without loading weights or allocating GPU memory."""
+    import struct
+    from pathlib import Path
+    path = Path(path)
+    with path.open("rb") as stream:
+        size_bytes = stream.read(8)
+        if len(size_bytes)!=8:
+            raise ValueError("IC-LoRA file has no safetensors header")
+        size = struct.unpack("<Q",size_bytes)[0]
+        if not 2 <= size <= min(100_000_000,path.stat().st_size-8):
+            raise ValueError("IC-LoRA safetensors header length is invalid")
+        try:
+            header = json.loads(stream.read(size))
+            factor = float(header["__metadata__"]["reference_downscale_factor"])
+        except (ValueError,KeyError,TypeError,UnicodeError) as exc:
+            raise ValueError("IC-LoRA has no valid reference_downscale_factor metadata") from exc
+    if not math.isfinite(factor) or factor!=2:
+        raise ValueError("Expected half-resolution IC-LoRA reference_downscale_factor=2")
+    if WIDTH%(32*int(factor)) or HEIGHT%(32*int(factor)):
+        raise ValueError("Motion guide canvas does not match IC-LoRA reference grid")
+    return factor
+
+
 def cue_times(scene):
     cues = (scene.get("tap_sync") or {}).get("primary_sync_targets_relative_seconds")
     if cues is None:
