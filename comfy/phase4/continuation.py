@@ -11,7 +11,8 @@ import uuid
 from .storage import (accepted, assemble, atomic_json, digest, load, save_scene,
                       validate_audio_length, verify_input_hashes)
 from .timeline import LTX, request_clock
-from .motion import BASELINE, GUIDED, BeatTracks, add_motion_route, cue_times
+from .motion import (BASELINE, GUIDED, BeatTracks, add_motion_route, cue_times,
+                     measured_guide_evidence)
 
 HERE = Path(__file__).parent
 LOCK = threading.Lock()
@@ -282,13 +283,15 @@ class Save:
         if guided and (planned_guide["profile"] != GUIDED or
                        planned_guide["guide_frames"] != meta["window"]["generated"]):
             raise ValueError("Motion guide receipt does not match scene")
+        evidence = measured_guide_evidence(planned_guide,context["asmo_review"],
+                                           meta["window"],meta["fps"]) if guided else None
         import torch
         peak = torch.cuda.max_memory_allocated() if torch.cuda.is_available() else None
         save_scene(root/f"scene_{index:03}",images,meta["fps"],manifest["key"],meta["window"],
                    context["asmo_review"],dict(seconds=time.time()-meta["started"],timing=json.loads(timing),
                    peak_torch_cuda_allocated_bytes=peak,model_reload_seconds=None,
                    source_plan=context["plan"]["plan_path"],identity=meta["identity"],
-                   planned_motion_guide=planned_guide))
+                   planned_motion_guide=planned_guide,motion_guide_evidence=evidence))
         return ()
 
 
