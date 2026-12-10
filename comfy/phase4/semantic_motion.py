@@ -20,7 +20,11 @@ def specification(subjects,cues,window,fps):
     if window["count"] > MAX_SECONDS*fps or len(receipt["guide_peak_frames"]) > MAX_CUES or len(subjects)>MAX_SUBJECTS:
         raise ValueError("Semantic pilot supports up to four seconds, eight interior cues and four subjects per scene")
     leading = window["leading"]
-    peaks = [p-leading for p in receipt["guide_peak_frames"]]
+    peaks = [p-leading for p in receipt["guide_peak_frames"] if p-leading>2]
+    if not peaks:
+        raise ValueError("No interior semantic cues with room for the implicit frame-zero anchor")
+    excluded = [cue for cue in cues if math.floor(cue*fps+0.5) not in peaks]
+    receipt["excluded_boundary_cues"] = excluded
     frames = sorted({window["count"]-1,*(p+d for p in peaks for d in (-2,0,2))})
     rows = {}
     properties = {}
