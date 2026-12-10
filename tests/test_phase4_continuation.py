@@ -325,6 +325,86 @@ class MotionRouteTests(unittest.TestCase):
             graph({"fps":24,"attempts":2,"motion_profile":GUIDED},Path("run"),2)
 
 
+class SemanticMotionTests(unittest.TestCase):
+    def fixture(self):
+        from phase4.semantic_motion import specification
+        w = request_clock(LTX,4,2,24,44100)[1]
+        subjects = [{"label":"Lead","box":[0.1,0.2,0.3,0.8],"confidence":0.9},
+                    {"label":"Support","box":[0.6,0.2,0.8,0.8],"confidence":0.9,
+                     "beat_role":"supporting"}]
+        cues = [2/24,0.5,1.25,2.0]
+        rows,frames,peaks,_,schema = specification(subjects,cues,w,24)
+        self.assertEqual(peaks,[12,30])
+        self.assertEqual(frames,[10,12,14,28,30,32,47])
+        data = {"tracks":{}}
+        for key,row in rows.items():
+            data["tracks"][key] = [
+                {"frame":frame,"x":row["start_x"]+(0.002*frame if key=="subject_01" else 0),
+                 "y":row["start_y"]+(0.03 if key=="subject_01" and frame in peaks else 0)}
+                for frame in frames]
+        return w,subjects,cues,data,schema
+
+    def test_semantic_compiler_preserves_subject_roles_anchor_and_padding(self):
+        from phase4.semantic_motion import compile_keyframes
+        from phase4.motion import SEMANTIC
+        w,subjects,cues,data,schema = self.fixture()
+        tracks,receipt = compile_keyframes(data,subjects,cues,w,24)
+        self.assertEqual(receipt["profile"],SEMANTIC)
+        self.assertEqual(receipt["guide_target_frames"],[13,31])
+        self.assertNotIn("guide_peak_frames",receipt)
+        self.assertEqual(receipt["excluded_boundary_cues"],[2/24,2.0])
+        self.assertEqual(len(tracks[0]),w["generated"])
+        self.assertEqual(tracks[0][0],tracks[0][1])
+        self.assertGreater(tracks[0][13]["y"],tracks[0][11]["y"])
+        self.assertGreater(tracks[0][-1]["x"],tracks[0][0]["x"])
+        self.assertEqual(tracks[0][-1],tracks[0][w["leading"]+w["count"]-1])
+        self.assertTrue(all(p==tracks[1][0] for p in tracks[1]))
+        self.assertFalse(receipt["motion_measured"])
+        self.assertEqual(schema["properties"]["tracks"]["required"],["subject_01","subject_02"])
+
+    def test_semantic_compiler_rejects_untrusted_plans(self):
+        from phase4.semantic_motion import compile_keyframes
+        import copy
+        w,subjects,cues,data,_ = self.fixture()
+        for change in ("missing","out_of_bounds","jump","wrong_frame","static"):
+            broken=copy.deepcopy(data)
+            points=broken["tracks"]["subject_01"]
+            if change=="missing":
+                del broken["tracks"]["subject_02"]
+            elif change=="out_of_bounds":
+                points[0]["x"]=1.01
+            elif change=="jump":
+                points[1]["x"]=0.99
+            elif change=="wrong_frame":
+                points[0]["frame"]=False
+            else:
+                for point in points:
+                    point["x"],point["y"]=points[0]["x"],points[0]["y"]
+            with self.assertRaises(ValueError,msg=change):
+                compile_keyframes(broken,subjects,cues,w,24)
+
+    def test_semantic_profile_connects_actual_seed_and_uses_local_planner(self):
+        from phase4.motion import SEMANTIC, BeatTracks, WIDTH, HEIGHT, verify_guided_route
+        from phase4.semantic_motion import compile_keyframes
+        w,subjects,cues,data,_ = self.fixture()
+        planned=compile_keyframes(data,subjects,cues,w,24)
+        image=object()
+        context={"plan":{"phase4":{"window":w,"fps":24,"motion_cues":cues,
+                                   "motion_profile":SEMANTIC}},
+                 "asmo":{"subjects":subjects,"positive":"Lead steps forward while partner stays steady."}}
+        with patch("phase4.semantic_motion.request_plan",return_value=planned) as local:
+            tracks,receipt=BeatTracks().execute(context,w["generated"],WIDTH,HEIGHT,image)
+            local.assert_called_once_with(subjects,cues,w,24,context["asmo"]["positive"],image)
+        self.assertEqual(json.loads(receipt)["profile"],SEMANTIC)
+        self.assertEqual(len(json.loads(tracks)),2)
+        g=graph({"fps":24,"attempts":1,"motion_profile":SEMANTIC},Path("run"),2)
+        self.assertEqual(g["motion_tracks"]["inputs"]["image"],["18",0])
+        self.assertEqual(verify_guided_route(g,"18",SEMANTIC)["guide_route"][-1],"motion_tracks")
+        del g["motion_tracks"]["inputs"]["image"]
+        with self.assertRaises(ValueError):
+            verify_guided_route(g,"18",SEMANTIC)
+
+
 class InputIntegrityTests(unittest.TestCase):
     def test_mutated_source_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
