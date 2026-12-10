@@ -4,6 +4,8 @@ import math
 
 BASELINE = "prompt_only"
 GUIDED = "beat_accent_ic_lora"
+SEMANTIC = "semantic_ic_lora"
+GUIDED_PROFILES = (GUIDED,SEMANTIC)
 WIDTH, HEIGHT = 320, 576
 LORA = "ltx-2.3-22b-ic-lora-motion-track-control-ref0.5.safetensors"
 
@@ -130,14 +132,24 @@ class BeatTracks:
     @classmethod
     def INPUT_TYPES(cls):
         return {"required":{"render_context":("AAO_RENDER_CONTEXT",),"frames":("INT",),
-                            "width":("INT",),"height":("INT",)}}
+                            "width":("INT",),"height":("INT",)},
+                "optional":{"image":("IMAGE",)}}
 
-    def execute(self, render_context, frames, width, height):
+    def execute(self, render_context, frames, width, height, image=None):
         phase = render_context["plan"]["phase4"]
         if frames != phase["window"]["generated"] or (width,height)!=(WIDTH,HEIGHT):
             raise ValueError("Motion guide and native latent dimensions disagree")
-        tracks, receipt = make_tracks(render_context["asmo"]["subjects"],phase["motion_cues"],
-                                       phase["window"],phase["fps"],width,height)
+        prepared = render_context["asmo"]
+        profile = phase.get("motion_profile",GUIDED)
+        if profile == SEMANTIC:
+            from .semantic_motion import request_plan
+            tracks, receipt = request_plan(prepared["subjects"],phase["motion_cues"],
+                                          phase["window"],phase["fps"],prepared["positive"],image)
+        elif profile == GUIDED:
+            tracks, receipt = make_tracks(prepared["subjects"],phase["motion_cues"],
+                                           phase["window"],phase["fps"],width,height)
+        else:
+            raise ValueError("Motion track node requires a guided profile")
         return json.dumps(tracks),json.dumps(receipt)
 
 
@@ -146,7 +158,7 @@ GUIDED_CAPTURE_TYPES = frozenset({"ImageScale","AAOBeatTracks","LTXVDrawTracks",
                                  "LTXVCropGuides"})
 
 
-def verify_guided_route(nodes, scene_source):
+def verify_guided_route(nodes, scene_source, profile=GUIDED):
     """Audit the captured execution path, including the guide, not just its text encoder."""
     def only(kind):
         ids = [i for i,n in nodes.items() if n["class_type"] == kind]
@@ -185,6 +197,10 @@ def verify_guided_route(nodes, scene_source):
         (image_latent,"latent",empty,0),
     ):
         require(dest,port,origin,slot)
+    if profile == SEMANTIC:
+        require(tracks,"image",scene_source,0)
+    elif profile != GUIDED:
+        raise ValueError("Unknown guided capture profile")
     canvas = (nodes[empty]["inputs"].get("width"),nodes[empty]["inputs"].get("height"))
     for ident in (draw,tracks):
         if (nodes[ident]["inputs"].get("width"),nodes[ident]["inputs"].get("height")) != canvas:
@@ -205,7 +221,7 @@ def verify_guided_route(nodes, scene_source):
                 guide_route=[sampler,concat,guide,draw,tracks],motion_measured=False)
 
 
-def add_motion_route(recipe):
+def add_motion_route(recipe, profile=GUIDED):
     """Modify only the explicitly selected experimental child graph."""
     def node(typ, **inputs):
         return dict(class_type=typ,inputs=inputs)
@@ -215,6 +231,10 @@ def add_motion_route(recipe):
     recipe["6"]["inputs"]["image"] = ["motion_seed",0]
     recipe["motion_tracks"] = node("AAOBeatTracks",render_context=["18",7],frames=["18",3],
                                     width=WIDTH,height=HEIGHT)
+    if profile == SEMANTIC:
+        recipe["motion_tracks"]["inputs"]["image"] = ["18",0]
+    elif profile != GUIDED:
+        raise ValueError("Unknown motion route")
     recipe["motion_draw"] = node("LTXVDrawTracks",tracks=["motion_tracks",0],width=WIDTH,height=HEIGHT)
     recipe["motion_lora"] = node("LTXICLoRALoaderModelOnly",model=["22",0],lora_name=LORA,strength_model=1.0)
     recipe["motion_guide"] = node("LTXAddVideoICLoRAGuide",positive=["5",0],negative=["5",1],
