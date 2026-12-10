@@ -210,6 +210,68 @@ class MotionRouteTests(unittest.TestCase):
         self.assertFalse(measured_guide_evidence(plan,review,w,24)["optical_flow_screen_passed"])
         self.assertEqual(measured_guide_evidence(plan,{},w,24)["measurement_status"],"unverified")
 
+    def test_captured_route_requires_live_motion_and_gemma_conditioning(self):
+        from phase4.motion import GUIDED, GUIDED_CAPTURE_TYPES, verify_guided_route
+        import copy
+        recipe = graph({"fps":24,"attempts":1,"motion_profile":GUIDED},Path("run"),1)
+        # Reproduce the installed gate's restricted traversal; model loaders outside
+        # its clone set are intentionally not captured.
+        original = {"VAEDecodeTiled","SamplerCustomAdvanced","CFGGuider",
+                    "KSamplerSelect","ManualSigmas","RandomNoise","LTXVConditioning",
+                    "LTXVPreprocess","CLIPTextEncode","EmptyLTXVLatentVideo",
+                    "LTXVImgToVideoInplace","LTXVEmptyLatentAudio",
+                    "LTXVConcatAVLatent","LTXVSeparateAVLatent"}
+        capture = {}
+        def visit(ident):
+            node = recipe[ident]
+            if ident in capture or node["class_type"] not in original|GUIDED_CAPTURE_TYPES:
+                return
+            capture[ident] = node
+            for val in node["inputs"].values():
+                if isinstance(val,list) and len(val)==2 and val[0] in recipe:
+                    visit(val[0])
+        visit(recipe["gate"]["inputs"]["images"][0])
+        receipt = verify_guided_route(capture,"18")
+        self.assertEqual(receipt["route"],["9","motion_guide","5","1"])
+        self.assertEqual(receipt["guide_route"],["11","25","motion_guide","motion_draw","motion_tracks"])
+        self.assertFalse(receipt["motion_measured"])
+        for ident,port,replacement in (
+            ("9","positive",["5",0]),("25","video_latent",["23",0]),
+            ("1","text","wrong prompt"),("motion_tracks","frames",33),
+            ("motion_guide","strength",0),("motion_draw","width",288),
+        ):
+            broken = copy.deepcopy(capture)
+            broken[ident]["inputs"][port] = replacement
+            with self.assertRaises(ValueError):
+                verify_guided_route(broken,"18")
+
+    def test_guided_preflight_invokes_installed_gate_and_rejects_old_audit(self):
+        from phase4.motion import GUIDED
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import Mock
+        config = {"fps":24,"attempts":1,"motion_profile":GUIDED,"inputs":{"repo":"fixture"}}
+        recipe = graph(config,Path("run"),1)
+        node_module = ModuleType("nodes")
+        gate_module = ModuleType("fixture_gate")
+        gate = type("Gate",(),{"__module__":"fixture_gate"})
+        node_module.NODE_CLASS_MAPPINGS = {n["class_type"]:object for n in recipe.values()}
+        node_module.NODE_CLASS_MAPPINGS["AAOASMOMotionLoop"] = gate
+        gate_module.capture_recipe = Mock(return_value={"positive_route":{"guide_route":["guide"]}})
+        execution = ModuleType("comfy_execution")
+        graph_module = ModuleType("comfy_execution.graph")
+        graph_module.DynamicPrompt = lambda value:value
+        with patch.dict(sys.modules,{"nodes":node_module,"fixture_gate":gate_module,
+                        "comfy_execution":execution,"comfy_execution.graph":graph_module}):
+            self.assertEqual(continuation.guided_capture_preflight(config,Path("run")),{"guide_route":["guide"]})
+            args = gate_module.capture_recipe.call_args.args
+            self.assertEqual(args[2]["phase4"]["motion_profile"],GUIDED)
+            gate_module.capture_recipe.return_value={"positive_route":{"status":"verified"}}
+            with self.assertRaisesRegex(ValueError,"has not verified"):
+                continuation.guided_capture_preflight(config,Path("run"))
+            del node_module.NODE_CLASS_MAPPINGS["LTXVDrawTracks"]
+            with self.assertRaisesRegex(ValueError,"missing registered nodes"):
+                continuation.guided_capture_preflight(config,Path("run"))
+
     def test_motion_route_reaches_sampler_and_crop_precedes_decode(self):
         from phase4.motion import GUIDED, WIDTH, HEIGHT
         baseline = graph({"fps":24,"attempts":1},Path("run"),2)
