@@ -11,7 +11,7 @@ import uuid
 from .storage import (accepted, assemble, atomic_json, digest, load, save_scene,
                       validate_audio_length, verify_input_hashes)
 from .timeline import LTX, request_clock
-from .motion import (BASELINE, GUIDED, BeatTracks, add_motion_route, cue_times,
+from .motion import (BASELINE, GUIDED, SEMANTIC, GUIDED_PROFILES, BeatTracks, add_motion_route, cue_times,
                      measured_guide_evidence, reference_downscale, LORA)
 
 HERE = Path(__file__).parent
@@ -50,10 +50,10 @@ def graph(config, root, index):
         if recipe[ident]["inputs"].get(port) != expected:
             raise ValueError(f"Incompatible native latent or seed connection at {ident}.{port}")
     profile = config.get("motion_profile", BASELINE)
-    if profile == GUIDED:
+    if profile in GUIDED_PROFILES:
         if config["attempts"] != 1:
             raise ValueError("Guided motion requires exactly one render attempt until retry capture is verified")
-        return add_motion_route(recipe)
+        return add_motion_route(recipe,profile)
     if profile != BASELINE:
         raise ValueError("Unknown motion profile")
     return recipe
@@ -70,7 +70,7 @@ def guided_capture_preflight(config, root):
         raise ValueError("Guided runtime is missing registered nodes: "+", ".join(missing))
     gate = nodes.NODE_CLASS_MAPPINGS["AAOASMOMotionLoop"]
     module = sys.modules[gate.__module__]
-    plan = dict(config["inputs"],phase4={"motion_profile":GUIDED})
+    plan = dict(config["inputs"],phase4={"motion_profile":config["motion_profile"]})
     receipt = module.capture_recipe(DynamicPrompt(recipe),"gate",plan)["positive_route"]
     if not receipt.get("guide_route"):
         raise ValueError("Installed ASMO gate has not verified the motion guide; install current Phase 4 adapter")
@@ -190,7 +190,7 @@ class Continuous:
                 "scenes":("INT",{"default":2,"min":1,"max":20}),
                 "attempts":("INT",{"default":1,"min":1,"max":4}),
                 "run_name":("STRING",{"default":"phase4-preview"})},
-                "optional":{"motion_profile":([BASELINE,GUIDED],{"default":BASELINE})}}
+                "optional":{"motion_profile":([BASELINE,*GUIDED_PROFILES],{"default":BASELINE})}}
 
     def execute(self, inputs, model, duration, fps, scenes, attempts, run_name, motion_profile=BASELINE):
         import av
@@ -198,7 +198,7 @@ class Continuous:
         from server import PromptServer
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}",run_name) or len(inputs["seeds"]) != 1:
             raise ValueError("Supply one identity seed and an alphanumeric run name")
-        if motion_profile not in (BASELINE,GUIDED) or (motion_profile == GUIDED and attempts != 1):
+        if motion_profile not in (BASELINE,*GUIDED_PROFILES) or (motion_profile in GUIDED_PROFILES and attempts != 1):
             raise ValueError("Unknown motion profile or guided motion requires one render attempt")
         root = Path(folder_paths.get_output_directory()).resolve()/"ASMO_1_4"/run_name
         root.mkdir(parents=True,exist_ok=True)
@@ -213,8 +213,10 @@ class Continuous:
                       windows=windows,adapter_hashes={p.name:digest(p) for p in
                       [*HERE.glob("*.py"),HERE/"native_recipe.json",HERE.parent/"asmo_loop.py",
                        HERE.parent/"nodes.py",HERE.parent/"pipeline_worker.py"]})
+        if motion_profile == SEMANTIC and any(w["count"]>4*fps for w in windows):
+            raise ValueError("Semantic pilot supports at most four seconds per scene")
         config["motion_profile"] = motion_profile
-        if motion_profile == GUIDED:
+        if motion_profile in GUIDED_PROFILES:
             guided_capture_preflight(config,root)
             config["motion_reference_downscale_factor"] = guided_model_preflight()
         validate_audio_length(inputs["audio"], rate, windows[-1]["audio_end"])
@@ -281,7 +283,7 @@ class Plan:
                               history=[dict(index=r["window"]["index"],prompt=r["review"]["positive_sent_to_ltx"],
                                             observation=r["review"].get("gemma_review")) for r in rows])
         plan["phase4"]["motion_profile"] = c.get("motion_profile",BASELINE)
-        if c.get("motion_profile",BASELINE) == GUIDED:
+        if c.get("motion_profile",BASELINE) in GUIDED_PROFILES:
             plan["phase4"]["motion_cues"] = cue_times(scene)
         return (plan,)
 
@@ -306,11 +308,12 @@ class Save:
         windows = manifest["config"]["windows"]
         if not 1 <= index <= len(windows) or directory != meta["root"] or meta["window"] != windows[index-1]:
             raise ValueError("Invalid accepted scene context")
-        guided = manifest["config"].get("motion_profile",BASELINE) == GUIDED
+        profile = manifest["config"].get("motion_profile",BASELINE)
+        guided = profile in GUIDED_PROFILES
         if guided != (motion_receipt is not None):
             raise ValueError("Motion guide receipt missing or unexpected")
         planned_guide = json.loads(motion_receipt) if guided else None
-        if guided and (planned_guide["profile"] != GUIDED or
+        if guided and (planned_guide["profile"] != profile or
                        planned_guide["guide_frames"] != meta["window"]["generated"]):
             raise ValueError("Motion guide receipt does not match scene")
         evidence = measured_guide_evidence(planned_guide,context["asmo_review"],
