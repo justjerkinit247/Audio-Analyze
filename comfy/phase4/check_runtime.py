@@ -36,7 +36,16 @@ async def check(comfy_path, packages, api, overrides=None):
     for n in parent.values():
         if n["class_type"]=="AAOInputs":
             config = registered["AAOInputs"]().execute(**n["inputs"])[0]
-    recipe = graph_module.graph({"fps":24,"attempts":2},Path("fixture"),2)
+    operator = [n["inputs"] for n in parent.values() if n["class_type"]=="AAOContinuous"]
+    if len(operator) != 1:
+        raise ValueError("Expected exactly one AAOContinuous node")
+    profile = operator[0].get("motion_profile",graph_module.BASELINE)
+    if profile == graph_module.GUIDED:
+        package = packages/"ComfyUI-LTXVideo"
+        if not package.is_dir() or not await nodes.load_custom_node(str(package)):
+            raise RuntimeError("Guided check requires installed ComfyUI-LTXVideo")
+    recipe = graph_module.graph({"fps":operator[0]["fps"],"attempts":operator[0]["attempts"],
+                                 "motion_profile":profile},Path("fixture"),2)
     for title,g in (("operator",parent),("scene",recipe)):
         valid, reason, outputs, errors = await execution.validate_prompt("offline",g,None)
         if not valid or errors:
@@ -44,8 +53,11 @@ async def check(comfy_path, packages, api, overrides=None):
         print(f"{title} validated: {len(g)} nodes, targets {outputs}")
     loop = sys.modules[registered["AAOASMOMotionLoop"].__module__]
     render = loop.capture_recipe(DynamicPrompt(recipe),"gate",config)
-    retry = loop.retry_graph(dict(recipe=render,attempt=2,context={},seed_image=None),2)
-    print(f"native positive route and {len(retry['expand'])} retry expansion nodes verified")
+    if profile == graph_module.BASELINE:
+        retry = loop.retry_graph(dict(recipe=render,attempt=2,context={},seed_image=None),2)
+        print(f"native positive route and {len(retry['expand'])} retry expansion nodes verified")
+    else:
+        print("Guided prompt capture checked; retry expansion intentionally disabled")
     import torch
     from comfy_extras.nodes_audio import load
     from unittest.mock import patch
