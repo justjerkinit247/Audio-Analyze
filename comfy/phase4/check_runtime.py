@@ -60,7 +60,8 @@ async def check(comfy_path, packages, api, overrides=None):
     else:
         if not render["positive_route"].get("guide_route"):
             raise RuntimeError("Installed gate did not audit the guided conditioning path")
-        print("Guided prompt and conditioning capture checked; retry expansion intentionally disabled")
+        factor = graph_module.guided_model_preflight()
+        print(f"Guided prompt and conditioning capture checked; reference downscale={factor:g}; retry expansion intentionally disabled")
     import torch
     from comfy_extras.nodes_audio import load
     from unittest.mock import patch
