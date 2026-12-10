@@ -12,7 +12,7 @@ from .storage import (accepted, assemble, atomic_json, digest, load, save_scene,
                       validate_audio_length, verify_input_hashes)
 from .timeline import LTX, request_clock
 from .motion import (BASELINE, GUIDED, BeatTracks, add_motion_route, cue_times,
-                     measured_guide_evidence)
+                     measured_guide_evidence, reference_downscale, LORA)
 
 HERE = Path(__file__).parent
 LOCK = threading.Lock()
@@ -75,6 +75,14 @@ def guided_capture_preflight(config, root):
     if not receipt.get("guide_route"):
         raise ValueError("Installed ASMO gate has not verified the motion guide; install current Phase 4 adapter")
     return receipt
+
+
+def guided_model_preflight():
+    import folder_paths
+    path = folder_paths.get_full_path("loras", LORA)
+    if not path:
+        raise ValueError("Required local IC-LoRA motion-control model is missing")
+    return reference_downscale(path)
 
 
 def rpc(base, path, data=None):
@@ -208,6 +216,7 @@ class Continuous:
         config["motion_profile"] = motion_profile
         if motion_profile == GUIDED:
             guided_capture_preflight(config,root)
+            config["motion_reference_downscale_factor"] = guided_model_preflight()
         validate_audio_length(inputs["audio"], rate, windows[-1]["audio_end"])
         verify_input_hashes(config["input_hashes"])
         source = Path(inputs["repo"])/"src"/"audio_analyze"
