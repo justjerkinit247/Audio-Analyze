@@ -8,7 +8,8 @@ import time
 import urllib.request
 import uuid
 
-from .storage import accepted, assemble, atomic_json, digest, load, save_scene
+from .storage import (accepted, assemble, atomic_json, digest, load, save_scene,
+                      validate_audio_length, verify_input_hashes)
 from .timeline import LTX, request_clock
 
 HERE = Path(__file__).parent
@@ -161,6 +162,8 @@ class Continuous:
         root = Path(folder_paths.get_output_directory()).resolve()/"ASMO_1_4"/run_name
         root.mkdir(parents=True,exist_ok=True)
         with av.open(inputs["audio"]) as container:
+            if not container.streams.audio:
+                raise ValueError("Original soundtrack has no audio stream")
             rate = container.streams.audio[0].codec_context.sample_rate
         windows = request_clock(model,duration,scenes,fps,rate)
         files = [inputs["audio"],*inputs["seeds"]]+([inputs["lyrics"]] if inputs["lyrics"] else [])
@@ -169,7 +172,11 @@ class Continuous:
                       windows=windows,adapter_hashes={p.name:digest(p) for p in
                       [*HERE.glob("*.py"),HERE/"native_recipe.json",HERE.parent/"asmo_loop.py",
                        HERE.parent/"nodes.py",HERE.parent/"pipeline_worker.py"]})
+        validate_audio_length(inputs["audio"], rate, windows[-1]["audio_end"])
+        verify_input_hashes(config["input_hashes"])
         source = Path(inputs["repo"])/"src"/"audio_analyze"
+        if not source.is_dir():
+            raise ValueError("Audio Analyze source directory is missing")
         config["repository_modules"] = {str(p.relative_to(source)):digest(p) for p in source.rglob("*.py")}
         key = hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
         with LOCK:
@@ -209,8 +216,7 @@ class Plan:
             raise ValueError("Scene order changed")
         w = c["windows"][index-1]
         inputs = c["inputs"].copy()
-        if any(digest(p)!=v for p,v in c["input_hashes"].items()):
-            raise ValueError("Original inputs changed during run")
+        verify_input_hashes(c["input_hashes"])
         if rows:
             inputs["seeds"] = [str(root/f"scene_{index-1:03}"/"anchor.png")]
         core = planner_core()
@@ -247,6 +253,7 @@ class Save:
         root = run_root(directory)
         meta = context["plan"]["phase4"]
         manifest = load(root/"manifest.json")
+        verify_input_hashes(manifest["config"]["input_hashes"])
         if directory != meta["root"] or meta["window"] != manifest["config"]["windows"][index-1]:
             raise ValueError("Invalid accepted scene context")
         import torch
