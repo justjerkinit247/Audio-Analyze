@@ -59,6 +59,24 @@ def graph(config, root, index):
     return recipe
 
 
+def guided_capture_preflight(config, root):
+    """Exercise the installed gate before any guided scene is submitted."""
+    import sys
+    import nodes
+    from comfy_execution.graph import DynamicPrompt
+    recipe = graph(config,root,1)
+    missing = sorted({n["class_type"] for n in recipe.values()} - set(nodes.NODE_CLASS_MAPPINGS))
+    if missing:
+        raise ValueError("Guided runtime is missing registered nodes: "+", ".join(missing))
+    gate = nodes.NODE_CLASS_MAPPINGS["AAOASMOMotionLoop"]
+    module = sys.modules[gate.__module__]
+    plan = dict(config["inputs"],phase4={"motion_profile":GUIDED})
+    receipt = module.capture_recipe(DynamicPrompt(recipe),"gate",plan)["positive_route"]
+    if not receipt.get("guide_route"):
+        raise ValueError("Installed ASMO gate has not verified the motion guide; install current Phase 4 adapter")
+    return receipt
+
+
 def rpc(base, path, data=None):
     body = json.dumps(data).encode() if data is not None else None
     req = urllib.request.Request(base+path, data=body, headers={"Content-Type":"application/json"})
@@ -188,6 +206,8 @@ class Continuous:
                       [*HERE.glob("*.py"),HERE/"native_recipe.json",HERE.parent/"asmo_loop.py",
                        HERE.parent/"nodes.py",HERE.parent/"pipeline_worker.py"]})
         config["motion_profile"] = motion_profile
+        if motion_profile == GUIDED:
+            guided_capture_preflight(config,root)
         validate_audio_length(inputs["audio"], rate, windows[-1]["audio_end"])
         verify_input_hashes(config["input_hashes"])
         source = Path(inputs["repo"])/"src"/"audio_analyze"
@@ -251,6 +271,7 @@ class Plan:
                               identity=c["inputs"]["seeds"][0],model=c["model"],
                               history=[dict(index=r["window"]["index"],prompt=r["review"]["positive_sent_to_ltx"],
                                             observation=r["review"].get("gemma_review")) for r in rows])
+        plan["phase4"]["motion_profile"] = c.get("motion_profile",BASELINE)
         if c.get("motion_profile",BASELINE) == GUIDED:
             plan["phase4"]["motion_cues"] = cue_times(scene)
         return (plan,)
