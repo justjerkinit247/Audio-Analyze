@@ -157,6 +157,54 @@ class RuntimeFixtureTests(unittest.TestCase):
         self.assertEqual(api.read_bytes(),original)
 
 
+class MotionRouteTests(unittest.TestCase):
+    def test_output_cues_drive_actual_guide_positions_with_anchor_shift(self):
+        from phase4.motion import make_tracks
+        w = request_clock(LTX,4,2,24,44100)[1]
+        subjects = [{"label":"A","box":[0.1,0.2,0.3,0.8],"confidence":0.9},
+                    {"label":"B","box":[0.6,0.2,0.8,0.8],"confidence":0.9}]
+        tracks,receipt = make_tracks(subjects,[0.0,0.5,1.25,2.0],w,24)
+        self.assertEqual(receipt["guide_peak_frames"],[13,31])
+        self.assertEqual(receipt["excluded_boundary_cues"],[0.0,2.0])
+        self.assertEqual(len(tracks),2)
+        for track in tracks:
+            self.assertEqual(len(track),w["generated"])
+            self.assertEqual(track[13]["x"],track[0]["x"])
+            self.assertGreater(track[13]["y"],track[12]["y"])
+            self.assertGreater(track[31]["y"],track[32]["y"])
+            self.assertEqual(track[15],track[0])
+            self.assertEqual(track[-1],track[0])
+        self.assertNotEqual(tracks[0][0]["x"],tracks[1][0]["x"])
+        self.assertFalse(receipt["motion_measured"])
+        with self.assertRaisesRegex(ValueError,"No interior"):
+            make_tracks(subjects,[0.0,2.0],w,24)
+        with self.assertRaisesRegex(ValueError,"Uncertain"):
+            make_tracks([dict(subjects[0],confidence=0.2)],[0.5],w,24)
+
+    def test_motion_route_reaches_sampler_and_crop_precedes_decode(self):
+        from phase4.motion import GUIDED, WIDTH, HEIGHT
+        baseline = graph({"fps":24,"attempts":1},Path("run"),2)
+        guided = graph({"fps":24,"attempts":1,"motion_profile":GUIDED},Path("run"),2)
+        self.assertNotIn("motion_tracks",baseline)
+        self.assertEqual(guided["motion_tracks"]["inputs"]["frames"],guided["7"]["inputs"]["length"])
+        self.assertEqual(guided["motion_tracks"]["inputs"]["render_context"],["18",7])
+        self.assertEqual(guided["motion_draw"]["inputs"]["tracks"],["motion_tracks",0])
+        self.assertEqual(guided["motion_guide"]["inputs"]["image"],["motion_draw",0])
+        self.assertEqual(guided["9"]["inputs"]["model"],["motion_lora",0])
+        self.assertEqual(guided["9"]["inputs"]["positive"],["motion_guide",0])
+        self.assertEqual(guided["9"]["inputs"]["negative"],["motion_guide",1])
+        self.assertEqual(guided["25"]["inputs"]["video_latent"],["motion_guide",2])
+        self.assertEqual(guided["11"]["inputs"]["latent_image"],["25",0])
+        self.assertEqual(guided["motion_crop"]["inputs"]["latent"],["26",0])
+        self.assertEqual(guided["3"]["inputs"]["samples"],["motion_crop",2])
+        self.assertEqual(guided["gate"]["inputs"]["images"],["motion_output",0])
+        self.assertEqual(guided["save"]["inputs"]["motion_receipt"],["motion_tracks",1])
+        self.assertEqual((guided["7"]["inputs"]["width"],guided["7"]["inputs"]["height"]),(WIDTH,HEIGHT))
+        self.assertEqual((WIDTH//32%2,HEIGHT//32%2),(0,0))
+        with self.assertRaisesRegex(ValueError,"exactly one"):
+            graph({"fps":24,"attempts":2,"motion_profile":GUIDED},Path("run"),2)
+
+
 class InputIntegrityTests(unittest.TestCase):
     def test_mutated_source_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
