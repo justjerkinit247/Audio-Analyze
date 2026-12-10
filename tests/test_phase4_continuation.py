@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"comfy"))
 from phase4.timeline import LTX, PROFILES, boundaries, request_clock, trim
-from phase4.storage import accepted, assemble, save_scene
+from phase4.storage import accepted, assemble, save_scene, digest, verify_input_hashes, validate_audio_length
 from phase4.continuation import graph
 from phase4 import continuation
 
@@ -95,6 +95,37 @@ class ClockTests(unittest.TestCase):
         ]}}),{"event":"execution_interrupted","node_id":"7"})
 
 
+class InputIntegrityTests(unittest.TestCase):
+    def test_mutated_source_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp)/"audio.wav"
+            audio.write_bytes(b"original")
+            hashes = {str(audio):digest(audio)}
+            verify_input_hashes(hashes)
+            audio.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError,"Original input changed"):
+                verify_input_hashes(hashes)
+
+    def test_short_soundtrack_rejected_before_render(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        stream = SimpleNamespace(codec_context=SimpleNamespace(sample_rate=44100))
+        container = MagicMock()
+        container.streams.audio = [stream]
+        container.decode.return_value = [SimpleNamespace(samples=100),SimpleNamespace(samples=50)]
+        av = MagicMock()
+        av.open.return_value.__enter__.return_value = container
+        with patch.dict(sys.modules, {"av":av}):
+            validate_audio_length("fixture.wav",44100,150)
+            with self.assertRaisesRegex(ValueError,"150 samples available, 151 required"):
+                validate_audio_length("fixture.wav",44100,151)
+            with self.assertRaisesRegex(ValueError,"sample rate changed"):
+                validate_audio_length("fixture.wav",48000,150)
+            container.streams.audio = []
+            with self.assertRaisesRegex(ValueError,"no audio stream"):
+                validate_audio_length("fixture.wav",44100,150)
+
+
 class MediaTests(unittest.TestCase):
     def test_resume_and_export(self):
         try:
@@ -113,7 +144,8 @@ class MediaTests(unittest.TestCase):
             with wave.open(str(audio),"wb") as out:
                 out.setparams((1,2,rate,0,"NONE",""))
                 out.writeframes(np.arange(rate*4,dtype="<i2").tobytes())
-            config = dict(fps=fps,rate=rate,windows=windows,inputs={"audio":str(audio)})
+            config = dict(fps=fps,rate=rate,windows=windows,inputs={"audio":str(audio)},
+                          input_hashes={str(audio):digest(audio)})
             for i,w in enumerate(windows):
                 directory = root/f"scene_{i+1:03}"
                 batch = torch.arange(w["generated"],dtype=torch.float32)[:,None,None,None].expand(-1,32,32,3)/255
@@ -131,6 +163,12 @@ class MediaTests(unittest.TestCase):
                 self.assertEqual(pixels,list(range(w["leading"],w["leading"]+w["count"])))
             result = assemble(root,rows,config)
             self.assertEqual((result["frames"],result["samples"]),(96,176400))
+            original_export = digest(root/"continuous.mp4")
+            with audio.open("ab") as stream:
+                stream.write(b"changed")
+            with self.assertRaisesRegex(ValueError,"Original input changed"):
+                assemble(root,rows,config)
+            self.assertEqual(digest(root/"continuous.mp4"),original_export)
             with self.assertRaises(ValueError):
                 accepted(root,"different",windows)
             (root/"scene_001"/"anchor.png").write_bytes(b"bad")
