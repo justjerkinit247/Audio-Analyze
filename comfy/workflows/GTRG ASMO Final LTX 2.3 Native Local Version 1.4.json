@@ -176,10 +176,10 @@
       },
       "widgets_values": [
         "ltx-2.3-22b-dev-fp8.safetensors",
-        4.0,
+        4,
         24,
         2,
-        2,
+        1,
         "phase4-preview"
       ]
     }
