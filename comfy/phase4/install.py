@@ -49,6 +49,14 @@ HOOKS = {
                 images = trim(images, w)
         offset = 0 if "phase4" in plan else first''')],
     "ComfyUI_AudioAnalyze_RenderBridge/asmo_loop.py": [
+        ("def verify_positive_route(nodes, scene_source, plan):\n    return learning_module(plan).verify_positive_route(nodes,scene_source)", """from .phase4.motion import GUIDED_CAPTURE_TYPES, GUIDED, verify_guided_route
+CLONE_TYPES.update(GUIDED_CAPTURE_TYPES)
+
+
+def verify_positive_route(nodes, scene_source, plan):
+    if plan.get('phase4', {}).get('motion_profile') == GUIDED:
+        return verify_guided_route(nodes, scene_source)
+    return learning_module(plan).verify_positive_route(nodes,scene_source)"""),
         ("receipt=module.verify_prompt_audit(prepared, scene)", """audit_scene = scene
         if 'phase4' in plan:
             from .phase4.timeline import conditioning_scene
