@@ -17,10 +17,10 @@
         0
       ],
       "model": "ltx-2.3-22b-dev-fp8.safetensors",
-      "duration": 4.0,
+      "duration": 4,
       "fps": 24,
       "scenes": 2,
-      "attempts": 2,
+      "attempts": 1,
       "run_name": "phase4-preview"
     }
   }
