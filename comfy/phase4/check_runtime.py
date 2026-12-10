@@ -1,11 +1,25 @@
 """Read-only CPU integration check using the portable ComfyUI interpreter."""
+import argparse
 import asyncio
 import json
 from pathlib import Path
 import sys
 
 
-async def check(comfy_path, packages, api):
+def operator_graph(api, overrides=None):
+    parent = json.loads(api.read_text(encoding="utf-8-sig"))
+    inputs = [n["inputs"] for n in parent.values() if n["class_type"] == "AAOInputs"]
+    if len(inputs) != 1:
+        raise ValueError("Expected exactly one AAOInputs node")
+    inputs[0].update({k:v for k,v in (overrides or {}).items() if v is not None})
+    missing = [k for k in ("audio_path","seed_paths","repo_path","python_path") if not inputs[0].get(k)]
+    if missing:
+        raise ValueError("Offline runtime check needs local fixture paths: " + ", ".join(missing))
+    return parent
+
+
+async def check(comfy_path, packages, api, overrides=None):
+    parent = operator_graph(api, overrides)
     sys.path.insert(0,str(comfy_path))
     sys.argv[1:] = ["--cpu"]
     import comfy.options
@@ -19,7 +33,6 @@ async def check(comfy_path, packages, api):
         assert await nodes.load_custom_node(str(packages/name))
     registered = nodes.NODE_CLASS_MAPPINGS
     graph_module = sys.modules[registered["AAOContinuous"].__module__]
-    parent = json.loads(api.read_text(encoding="utf-8-sig"))
     for n in parent.values():
         if n["class_type"]=="AAOInputs":
             config = registered["AAOInputs"]().execute(**n["inputs"])[0]
@@ -56,5 +69,14 @@ async def check(comfy_path, packages, api):
 
 
 if __name__ == "__main__":
-    comfy_path, packages_path, api_path = map(Path,sys.argv[1:4])
-    asyncio.run(check(comfy_path.resolve(),packages_path.resolve(),api_path.resolve()))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("comfy_path",type=Path)
+    parser.add_argument("packages_path",type=Path)
+    parser.add_argument("api_path",type=Path)
+    for field in ("audio_path","seed_paths","repo_path","python_path","lyrics_path"):
+        parser.add_argument("--"+field.replace("_","-"),dest=field)
+    args = parser.parse_args()
+    overrides = {field:getattr(args,field) for field in
+                 ("audio_path","seed_paths","repo_path","python_path","lyrics_path")}
+    asyncio.run(check(args.comfy_path.resolve(),args.packages_path.resolve(),
+                      args.api_path.resolve(),overrides))
