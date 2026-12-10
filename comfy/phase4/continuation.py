@@ -56,8 +56,29 @@ def rpc(base, path, data=None):
         return json.load(response)
 
 
+def execution_failure(item):
+    """Return a compact failure summary from ComfyUI history, without prompt data."""
+    events = item.get("status", {}).get("messages") or []
+    for event in reversed(events):
+        if not isinstance(event, (list, tuple)) or len(event) != 2:
+            continue
+        kind, details = event
+        if kind not in ("execution_error", "execution_interrupted") or not isinstance(details, dict):
+            continue
+        summary = {"event": kind}
+        for field in ("node_id", "node_type", "exception_type", "exception_message"):
+            value = details.get(field)
+            if isinstance(value, (str, int)):
+                summary[field] = str(value)[:2000]
+        return summary
+    return {"event": "unknown"}
+
+
 def coordinate(root, config, key, base):
     status = root/"status.json"
+    index = None
+    job = None
+    failure = None
     try:
         rows = accepted(root,key,config["windows"])
         if len(rows)==len(config["windows"]) and status.exists():
@@ -67,6 +88,7 @@ def coordinate(root, config, key, base):
                     return
         for window in config["windows"][len(rows):]:
             index = window["index"]
+            job = None
             prompt = graph(config, root, index)
             queue = rpc(base,"/queue")
             jobs = queue["queue_running"] + queue["queue_pending"]
@@ -81,6 +103,7 @@ def coordinate(root, config, key, base):
                 item = rpc(base,"/history/"+job).get(job)
                 if item is not None:
                     if item["status"]["status_str"] != "success":
+                        failure = execution_failure(item)
                         raise RuntimeError(f"Scene {index} failed. See ComfyUI history {job}")
                     break
                 queue = rpc(base,"/queue")
@@ -90,12 +113,21 @@ def coordinate(root, config, key, base):
             rows = accepted(root,key,config["windows"])
             if len(rows) != index:
                 raise RuntimeError("Child finished without its accepted checkpoint")
+        index = None
+        job = None
         atomic_json(status,dict(state="assembling"))
         result = assemble(root,rows,config)
         result["sha256"] = digest(root/"continuous.mp4")
         atomic_json(status,dict(state="complete",export=result))
     except Exception as exc:
-        atomic_json(status,dict(state="failed",error=str(exc)))
+        details = dict(state="failed",error=str(exc))
+        if index is not None:
+            details["scene"] = index
+        if job is not None:
+            details["prompt_id"] = job
+        if failure is not None:
+            details["execution_failure"] = failure
+        atomic_json(status,details)
     finally:
         with LOCK:
             ACTIVE.discard(root)
@@ -117,7 +149,7 @@ class Continuous:
                 "duration":("FLOAT",{"default":4.0,"min":2.0,"max":400.0}),
                 "fps":("INT",{"default":24,"min":1,"max":120}),
                 "scenes":("INT",{"default":2,"min":1,"max":20}),
-                "attempts":("INT",{"default":2,"min":1,"max":4}),
+                "attempts":("INT",{"default":1,"min":1,"max":4}),
                 "run_name":("STRING",{"default":"phase4-preview"})}}
 
     def execute(self, inputs, model, duration, fps, scenes, attempts, run_name):
