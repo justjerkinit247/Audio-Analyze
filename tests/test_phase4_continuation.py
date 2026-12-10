@@ -437,6 +437,40 @@ class InputIntegrityTests(unittest.TestCase):
 
 
 class MediaTests(unittest.TestCase):
+    def test_semantic_local_request_contains_seed_schema_and_unload_policy(self):
+        try:
+            import torch
+            import numpy
+            from PIL import Image
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        import base64
+        import io
+        from unittest.mock import Mock
+        from phase4 import semantic_motion as sem
+        w,subjects,cues,data,schema = SemanticMotionTests().fixture()
+        body=json.dumps({"message":{"content":json.dumps(data)},"done_reason":"stop"}).encode()
+        opener=Mock()
+        opener.open.return_value=io.BytesIO(body)
+        with patch.object(sem.urllib.request,"build_opener",return_value=opener) as build:
+            tracks,receipt=sem.request_plan(subjects,cues,w,24,"Lead advances on beat.",torch.zeros(1,16,16,3))
+        request=opener.open.call_args.args[0]
+        payload=json.loads(request.data)
+        self.assertEqual(request.full_url,sem.URL)
+        self.assertEqual(payload["model"],"gemma3:4b")
+        self.assertEqual(payload["format"],schema)
+        self.assertEqual(payload["keep_alive"],0)
+        self.assertFalse(payload["stream"])
+        self.assertIn("Lead advances on beat.",payload["messages"][0]["content"])
+        with Image.open(io.BytesIO(base64.b64decode(payload["messages"][0]["images"][0]))) as im:
+            self.assertEqual(im.size,(16,16))
+        self.assertIsInstance(build.call_args.args[1],sem.NoRedirect)
+        self.assertEqual(build.call_args.args[0].proxies,{})
+        self.assertEqual(receipt["planner_model"],"gemma3:4b")
+        self.assertEqual(len(tracks),2)
+        with self.assertRaisesRegex(ValueError,"must not redirect"):
+            sem.NoRedirect().redirect_request()
+
     def test_resume_and_export(self):
         try:
             import av
