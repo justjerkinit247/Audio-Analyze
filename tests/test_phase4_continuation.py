@@ -57,14 +57,42 @@ class ClockTests(unittest.TestCase):
             if path=="/prompt":
                 posted.append(data["prompt"]["save"]["inputs"]["index"])
                 return dict(prompt_id="fixture")
-            return {"fixture":{"status":{"status_str":"error"}}}
+            return {"fixture":{"status":{"status_str":"error","messages":[
+                ["execution_error",{"node_id":"gate","node_type":"AAOASMOMotionLoop",
+                                    "exception_type":"ValueError","exception_message":"fixture error",
+                                    "current_inputs":{"private":"do not retain"}}]
+            ]}}}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch.object(continuation,"accepted",return_value=[{"window":windows[0]}]), \
                  patch.object(continuation,"rpc",side_effect=server), patch.object(continuation.time,"sleep"):
                 continuation.coordinate(root,c,"key","offline")
             self.assertEqual(posted,[2])
-            self.assertEqual(json.loads((root/"status.json").read_text())["state"],"failed")
+            status = json.loads((root/"status.json").read_text())
+            self.assertEqual(status["state"],"failed")
+            self.assertEqual(status["scene"],2)
+            self.assertEqual(status["prompt_id"],"fixture")
+            self.assertEqual(status["execution_failure"],{
+                "event":"execution_error","node_id":"gate","node_type":"AAOASMOMotionLoop",
+                "exception_type":"ValueError","exception_message":"fixture error"})
+
+    def test_single_attempt_defaults(self):
+        self.assertEqual(continuation.Continuous.INPUT_TYPES()["required"]["attempts"][1]["default"],1)
+        root = Path(__file__).resolve().parents[1]/"comfy"/"workflows"
+        prefix = "GTRG ASMO Final LTX 2.3 Native Local Version 1.4"
+        api = json.loads((root/(prefix+" API.json")).read_text(encoding="utf-8"))
+        editor = json.loads((root/(prefix+".json")).read_text(encoding="utf-8"))
+        node = next(n for n in editor["nodes"] if n["type"]=="AAOContinuous")
+        widget_names = [n["name"] for n in node["inputs"] if "widget" in n]
+        self.assertEqual(api["2"]["inputs"]["attempts"],1)
+        self.assertEqual(node["widgets_values"][widget_names.index("attempts")],1)
+        self.assertEqual(graph({"fps":24,"attempts":1},Path("run"),2)["gate"]["inputs"]["max_attempts"],1)
+
+    def test_failure_summary_fallback(self):
+        self.assertEqual(continuation.execution_failure({"status":{"messages":[]}}),{"event":"unknown"})
+        self.assertEqual(continuation.execution_failure({"status":{"messages":[
+            ["execution_interrupted",{"node_id":7,"traceback":["private"]}]
+        ]}}),{"event":"execution_interrupted","node_id":"7"})
 
 
 class MediaTests(unittest.TestCase):
