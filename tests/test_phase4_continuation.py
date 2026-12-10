@@ -120,6 +120,26 @@ class ClockTests(unittest.TestCase):
         ]}}),{"event":"execution_interrupted","node_id":"7"})
 
 
+class CoordinateInstallerTests(unittest.TestCase):
+    def test_patch_applies_once_and_rejects_unknown_worker(self):
+        import shutil
+        from phase4.install import coordinate_repair
+        if not shutil.which("git"):
+            self.skipTest("Git is required for coordinate repair")
+        old = "def locate():\n    return 1\n"
+        new = "def locate():\n    return 2\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            patch_file = Path(tmp)/"repair.patch"
+            patch_file.write_text(
+                "--- a/pipeline_worker.py\n+++ b/pipeline_worker.py\n"
+                "@@ -1,2 +1,2 @@\n def locate():\n-    return 1\n+    return 2\n",
+                encoding="utf-8")
+            self.assertEqual(coordinate_repair(old,patch_file),new)
+            self.assertEqual(coordinate_repair(new,patch_file),new)
+            with self.assertRaisesRegex(ValueError,"does not match installed worker"):
+                coordinate_repair("def locate():\n    return 3\n",patch_file)
+
+
 class RuntimeFixtureTests(unittest.TestCase):
     def test_portable_workflow_requires_local_paths_without_mutating_file(self):
         from phase4.check_runtime import operator_graph
