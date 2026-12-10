@@ -73,6 +73,30 @@ def make_tracks(subjects, cues, window, fps, width=WIDTH, height=HEIGHT):
                         motion_measured=False)
 
 
+def measured_guide_evidence(planned, review, window, fps):
+    """Separate actual optical-flow screen results from requested track motion."""
+    beat = review.get("beat_review") or {}
+    measurements = beat.get("measurements") or {}
+    timing = review.get("timing_edit") or {}
+    clock_matches = (measurements.get("frames") == window["count"] and
+                     measurements.get("fps") == fps)
+    cues = beat.get("planned_cues")
+    planned_cues = planned["output_cues"]
+    cue_match = (isinstance(cues,list) and len(cues)==len(planned_cues) and
+                 all(isinstance(t,(int,float)) and not isinstance(t,bool) and
+                     math.isfinite(t) and abs(t-p)<=0.001
+                     for t,p in zip(cues,planned_cues)))
+    measured = beat.get("status")=="measured" and clock_matches and cue_match
+    screen_passed = measured and beat.get("screen_passed") is True
+    # Retiming can change measured synchronization; never credit it to the model alone.
+    return dict(measurement_status="measured" if measured else "unverified",
+                clock_matches=clock_matches,cue_match=cue_match,
+                optical_flow_screen_passed=screen_passed,
+                timing_edit_applied=timing.get("applied"),
+                semantic_gesture_verified=False,
+                conditioning_causality_verified=False)
+
+
 class BeatTracks:
     CATEGORY = "Audio Analyze/ASMO"
     FUNCTION = "execute"
