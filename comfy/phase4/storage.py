@@ -12,6 +12,29 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def verify_input_hashes(hashes):
+    for path, expected in hashes.items():
+        if digest(path) != expected:
+            raise ValueError(f"Original input changed during run: {path}")
+
+
+def validate_audio_length(path, expected_rate, samples):
+    """Decode only as far as necessary to reject a short source before rendering."""
+    import av
+    with av.open(str(path)) as container:
+        if not container.streams.audio:
+            raise ValueError("Original soundtrack has no audio stream")
+        stream = container.streams.audio[0]
+        if stream.codec_context.sample_rate != expected_rate:
+            raise ValueError("Soundtrack sample rate changed")
+        available = 0
+        for frame in container.decode(stream):
+            available += frame.samples
+            if available >= samples:
+                return
+    raise ValueError(f"Original soundtrack is too short: {available} samples available, {samples} required")
+
+
 def atomic_json(path, value):
     tmp = path.with_name(uuid.uuid4().hex + ".tmp")
     try:
@@ -121,6 +144,7 @@ def assemble(root, rows, config):
     import imageio_ffmpeg
     if len(rows) != len(config["windows"]):
         raise ValueError("Incomplete run")
+    verify_input_hashes(config["input_hashes"])
     fps, rate = config["fps"], config["rate"]
     concat = root/"scenes.txt"
     concat.write_text("".join(f"file 'scene_{r['window']['index']:03}/scene.mkv'\n" for r in rows), encoding="ascii")
@@ -138,5 +162,6 @@ def assemble(root, rows, config):
             raise ValueError("Export frame count or presentation timestamps differ from master timeline")
         if audio.start_time != 0 or audio.duration*audio.time_base != Fraction(samples,rate):
             raise ValueError("Export soundtrack timing differs from master timeline")
+    verify_input_hashes(config["input_hashes"])
     tmp.replace(root/"continuous.mp4")
     return dict(frames=len(times), samples=samples, rate=rate, fps=fps, path=str(root/"continuous.mp4"))
