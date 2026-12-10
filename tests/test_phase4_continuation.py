@@ -181,6 +181,35 @@ class MotionRouteTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Uncertain"):
             make_tracks([dict(subjects[0],confidence=0.2)],[0.5],w,24)
 
+    def test_actual_beat_node_uses_gemma_context_and_audio_cues(self):
+        from phase4.motion import BeatTracks, WIDTH, HEIGHT, cue_times
+        w = request_clock(LTX,4,2,24,44100)[1]
+        scene = {"scene":{"duration":2.0},"tap_sync":{"primary_sync_targets_relative_seconds":[1.25,0.5,0.5]}}
+        cues = cue_times(scene)
+        context = {"plan":{"phase4":{"window":w,"fps":24,"motion_cues":cues}},
+                   "asmo":{"subjects":[{"label":"A","box":[0.1,0.2,0.3,0.8],"confidence":0.9}]}}
+        tracks,receipt = BeatTracks().execute(context,w["generated"],WIDTH,HEIGHT)
+        self.assertEqual(json.loads(receipt)["guide_peak_frames"],[13,31])
+        self.assertEqual(len(json.loads(tracks)[0]),w["generated"])
+        with self.assertRaisesRegex(ValueError,"dimensions disagree"):
+            BeatTracks().execute(context,w["generated"]+8,WIDTH,HEIGHT)
+
+    def test_measured_evidence_never_claims_guide_causality(self):
+        from phase4.motion import measured_guide_evidence
+        w = request_clock(LTX,4,2,24,44100)[1]
+        plan = {"output_cues":[0.5,1.25]}
+        review = {"beat_review":{"status":"measured","screen_passed":True,
+                                 "planned_cues":[0.5,1.25],"measurements":{"frames":48,"fps":24}},
+                  "timing_edit":{"applied":True}}
+        evidence = measured_guide_evidence(plan,review,w,24)
+        self.assertTrue(evidence["optical_flow_screen_passed"])
+        self.assertTrue(evidence["timing_edit_applied"])
+        self.assertFalse(evidence["conditioning_causality_verified"])
+        self.assertFalse(evidence["semantic_gesture_verified"])
+        review["beat_review"]["measurements"]["frames"]=49
+        self.assertFalse(measured_guide_evidence(plan,review,w,24)["optical_flow_screen_passed"])
+        self.assertEqual(measured_guide_evidence(plan,{},w,24)["measurement_status"],"unverified")
+
     def test_motion_route_reaches_sampler_and_crop_precedes_decode(self):
         from phase4.motion import GUIDED, WIDTH, HEIGHT
         baseline = graph({"fps":24,"attempts":1},Path("run"),2)
