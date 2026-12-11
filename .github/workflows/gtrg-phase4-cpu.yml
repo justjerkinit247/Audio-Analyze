@@ -1,0 +1,74 @@
+name: GTRG Phase 4 CPU checks
+
+on:
+  push:
+    branches: [main, feature/asmo-phase4-v1.4]
+    paths:
+      - 'comfy/phase4/**'
+      - 'comfy/workflows/**'
+      - 'tests/test_phase4_continuation.py'
+      - 'scripts/Setup-New-PC.ps1'
+      - '.github/workflows/gtrg-phase4-cpu.yml'
+  pull_request:
+    paths:
+      - 'comfy/phase4/**'
+      - 'comfy/workflows/**'
+      - 'tests/test_phase4_continuation.py'
+      - 'scripts/Setup-New-PC.ps1'
+      - '.github/workflows/gtrg-phase4-cpu.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile Phase 4 and validate workflow JSON
+        run: |
+          python -m compileall -q comfy/phase4 tests/test_phase4_continuation.py
+          python -m json.tool comfy/phase4/native_recipe.json > /dev/null
+      - name: Run CPU-only contract and integrity tests
+        run: python -m unittest discover -s tests -p test_phase4_continuation.py -v
+
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU media dependencies
+        run: |
+          python -m pip install --disable-pip-version-check av imageio-ffmpeg numpy pillow
+          python -m pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Exercise actual synthetic MP4 assembly
+        run: |
+          python -c "import av, imageio_ffmpeg, numpy, torch, PIL; assert not torch.cuda.is_available()"
+          python -m unittest discover -s tests -p test_phase4_continuation.py -v
+
+  windows-setup-syntax:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse the Windows migration and canary scripts
+        shell: pwsh
+        run: |
+          foreach ($file in @('scripts/Setup-New-PC.ps1', 'scripts/Test-GTRG-Local-Comfy.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $file), [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              $errors | Out-String | Write-Host
+              throw "PowerShell parser rejected $file"
+            }
+          }

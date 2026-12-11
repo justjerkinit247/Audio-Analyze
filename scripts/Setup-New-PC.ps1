@@ -72,7 +72,7 @@ function Copy-DirectoryPreservingExisting {
     )
 
     if (-not (Test-Path $Source -PathType Container)) {
-        Write-Host "Skip $Label: source not found -> $Source" -ForegroundColor DarkGray
+        Write-Host "Skip ${Label}: source not found -> $Source" -ForegroundColor DarkGray
         return
     }
 
@@ -93,7 +93,7 @@ function Copy-DirectoryArchive {
     )
 
     if (-not (Test-Path $Source -PathType Container)) {
-        Write-Host "Skip $Label: source not found -> $Source" -ForegroundColor DarkGray
+        Write-Host "Skip ${Label}: source not found -> $Source" -ForegroundColor DarkGray
         return
     }
 
@@ -280,6 +280,13 @@ if (-not $SkipValidation) {
     if ($LASTEXITCODE -ne 0) {
         throw "Python compile validation failed."
     }
+
+    Write-Step "Running Phase 4 CPU-only contract checks"
+    & $VenvPython -m unittest discover -s tests -p test_phase4_continuation.py -v
+    if ($LASTEXITCODE -ne 0) {
+        throw "Phase 4 CPU validation failed."
+    }
+    Write-Host "Optional media tests may be skipped when ComfyUI dependencies are absent. This is not a GPU runtime test."
 
     Write-Step "Running required LTX/ASMO migration smoke tests"
     $TargetedTests = @(
