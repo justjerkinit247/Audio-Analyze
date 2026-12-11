@@ -6,6 +6,21 @@ Press Run once. The first prompt returns the path to the run status. A coordinat
 
 To resume after a restart, submit the same workflow with the same run name and inputs. Each scene has an accepted receipt, a lossless FFV1 intermediate and a PNG anchor. The coordinator checks the configuration and checkpoint hashes before selecting the first incomplete scene. Use a new name for a different run. If only export failed, resubmission retries assembly using the existing receipts.
 
+## Fresh Windows laptop migration
+
+A Git clone restores the workflow and adapter source, not the complete previous workstation runtime. Follow [new PC migration](../../docs/new_pc_migration.md) to install Python 3.11, the repository dependencies, and local Ollama/Gemma. The setup runs Phase 4 CPU contracts as well as repository smoke tests; optional media tests may skip if the media stack is absent.
+
+Install the Windows Portable edition from [official ComfyUI instructions](https://docs.comfy.org/installation/comfyui_portable_windows). Choose the GPU package based on the laptop hardware; use CUDA 12.6 for NVIDIA 10-series, rather than assuming the desktop GPU is also in the laptop. The known desktop runtime was ComfyUI 0.37.0; a fresh portable release is not automatically an identical runtime. Do not update or replace a known-working workstation installation as part of laptop migration. The existing canary searches these portable locations: `Downloads/ComfyUI-Setup/ComfyUI_windows_portable`, `Downloads/ComfyUI_windows_portable`, and `Documents/ComfyUI_windows_portable`.
+
+Transfer the exact working custom-node source directories from the old workstation or a trusted backup into the new ComfyUI `custom_nodes` folder:
+- `ComfyUI_AudioAnalyze_Orchestration`
+- `ComfyUI_AudioAnalyze_RenderBridge`
+- `ComfyUI-LTXVideo` for guided profiles
+
+These first two packages are **not** included in the Git repository. Do not substitute similarly named packages or assume the adapter is a complete installation. Copy the remaining required custom-node packages and model files from the old workstation inventory, and install their dependencies into ComfyUI's embedded Python; do not copy credentials or machine-specific virtual environments. Update local fixture paths and check the exact model names against `native_recipe.json`. The model weights are not in GitHub. A fresh portable installation can run the built-in image canary before these transfers, but cannot run Phase 4 until the required packages and models are available.
+
+With ComfyUI closed, run the adapter installation below only after the workstation packages exist. Restart locally and run `scripts/Test-GTRG-Local-Comfy.ps1` from the repository root, then the read-only runtime check with actual local paths. Do not start LTX rendering until these gates pass and the operator authorizes the render.
+
 ## Installation on this workstation
 
 The adapter extends the existing local RenderBridge and orchestration worker. The installer checks for the expected source fragments, compiles the edited modules and backs up each changed file. To reproduce installation, run `python install.py <ComfyUI/custom_nodes>` from this directory, then load the editor JSON in ComfyUI after a restart. The accompanying API JSON is the operator submission for API clients. Both require the existing workstation model files, Python environments, RenderBridge, ASMO feedback modules and local Gemma.
