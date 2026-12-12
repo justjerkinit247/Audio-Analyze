@@ -208,7 +208,7 @@ def test_validate_plan_rejects_legacy_prefix_payload():
     scene["exact_prompt_sent_to_ltx"] = bad
     scene["gemma_final_prompt_synthesis"]["final_prompt"] = bad
 
-    with pytest.raises(RuntimeError, match="does not begin with \[SUBJECT_LOCK\]"):
+    with pytest.raises(RuntimeError, match=r"does not begin with \[SUBJECT_LOCK\]"):
         validate(plan)
 
 

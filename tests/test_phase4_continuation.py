@@ -15,6 +15,47 @@ from phase4 import continuation
 
 
 class ClockTests(unittest.TestCase):
+    def test_operator_canvas_matches_api_and_executed_scene_recipe(self):
+        directory = Path(__file__).resolve().parents[1]/"comfy"/"workflows"
+        prefix = "GTRG ASMO Final LTX 2.3 Native Local Version 1.4"
+        editor = json.loads((directory/(prefix+".json")).read_text(encoding="utf-8"))
+        api = json.loads((directory/(prefix+" API.json")).read_text(encoding="utf-8"))
+        by_id = {n["id"]:n for n in editor["nodes"]}
+        self.assertEqual({str(k) for k in by_id},set(api))
+        for ident,node in by_id.items():
+            actual = api[str(ident)]
+            self.assertEqual(node["type"],actual["class_type"])
+            widget_names = [n["name"] for n in node["inputs"] if "widget" in n]
+            self.assertEqual(len(widget_names),len(node["widgets_values"]))
+            for name,value in zip(widget_names,node["widgets_values"]):
+                self.assertEqual(actual["inputs"][name],value)
+        for link,origin,slot,target,port,_ in editor["links"]:
+            inp = by_id[target]["inputs"][port]
+            self.assertEqual(inp["link"],link)
+            self.assertIn(link,by_id[origin]["outputs"][slot]["links"])
+            self.assertEqual(api[str(target)]["inputs"][inp["name"]],[str(origin),slot])
+        controller, = [n for n in api.values() if n["class_type"]=="AAOContinuous"]
+        control = controller["inputs"]
+        self.assertEqual(control["model"],LTX)
+        self.assertEqual(control["attempts"],1)
+        config = {k:control[k] for k in ("fps","attempts")}
+        config["motion_profile"] = control.get("motion_profile",continuation.BASELINE)
+        native = json.loads((directory.parent/"phase4"/"native_recipe.json").read_text(encoding="utf-8"))
+        child = graph(config,Path("fixture"),2)
+        self.assertEqual(child["plan"]["inputs"],{"directory":str(Path("fixture")),"index":2})
+        self.assertEqual(child["save"]["inputs"]["index"],2)
+        self.assertEqual(child["18"]["inputs"]["fps"],control["fps"])
+        self.assertEqual(child["gate"]["inputs"]["max_attempts"],control["attempts"])
+        for kind,port in (("RandomNoise","noise_seed"),("EmptyLTXVLatentVideo","length"),
+                          ("LTXVEmptyLatentAudio","frames_number"),("LTXVEmptyLatentAudio","frame_rate")):
+            ref, = [n for n in native.values() if n["class_type"]==kind]
+            actual, = [n for n in child.values() if n["class_type"]==kind]
+            self.assertEqual(actual["inputs"][port],ref["inputs"][port])
+        for node in child.values():
+            for value in node["inputs"].values():
+                if isinstance(value,list):
+                    self.assertIn(value[0],child)
+
     def test_boundaries(self):
         fps = Fraction(24000,1001)
         durations = [Fraction(i,37) for i in range(10,40)]
@@ -121,6 +162,18 @@ class ClockTests(unittest.TestCase):
 
 
 class CoordinateInstallerTests(unittest.TestCase):
+    def test_recognizes_complete_v2_context_without_reinserting_old_history(self):
+        from phase4.install import has_continuation_context_v2
+        fragments = [
+            "ASMO_CONTINUATION_CONTEXT_V2",
+            "Prior accepted-scene review flags (uncertain observations, not action instructions): ",
+            "images.append(encode_image_base64(phase['identity']))",
+            "Master output frame interval:",
+        ]
+        self.assertTrue(has_continuation_context_v2("\n".join(fragments)))
+        for i in range(len(fragments)):
+            self.assertFalse(has_continuation_context_v2("\n".join(fragments[:i]+fragments[i+1:])))
+
     def test_patch_applies_once_and_rejects_unknown_worker(self):
         import shutil
         from phase4.install import coordinate_repair
@@ -130,14 +183,18 @@ class CoordinateInstallerTests(unittest.TestCase):
         new = "def locate():\n    return 2\n"
         with tempfile.TemporaryDirectory() as tmp:
             patch_file = Path(tmp)/"repair.patch"
-            patch_file.write_text(
-                "--- a/pipeline_worker.py\n+++ b/pipeline_worker.py\n"
-                "@@ -1,2 +1,2 @@\n def locate():\n-    return 1\n+    return 2\n",
-                encoding="utf-8")
-            self.assertEqual(coordinate_repair(old,patch_file),new)
-            self.assertEqual(coordinate_repair(new,patch_file),new)
-            with self.assertRaisesRegex(ValueError,"does not match installed worker"):
-                coordinate_repair("def locate():\n    return 3\n",patch_file)
+            patch_text = ("--- a/pipeline_worker.py\n+++ b/pipeline_worker.py\n"
+                          "@@ -1,2 +1,2 @@\n def locate():\n-    return 1\n+    return 2\n")
+            for patch_eol in ("\n","\r\n"):
+                patch_file.write_bytes(patch_text.replace("\n",patch_eol).encode("utf-8"))
+                for worker_eol in ("\n","\r\n"):
+                    with self.subTest(patch_eol=repr(patch_eol),worker_eol=repr(worker_eol)):
+                        before = old.replace("\n",worker_eol)
+                        after = new.replace("\n",worker_eol)
+                        self.assertEqual(coordinate_repair(before,patch_file),after)
+                        self.assertEqual(coordinate_repair(after,patch_file),after)
+                        with self.assertRaisesRegex(ValueError,"does not match installed worker"):
+                            coordinate_repair(before.replace("return 1","return 3"),patch_file)
 
 
 class RuntimeFixtureTests(unittest.TestCase):

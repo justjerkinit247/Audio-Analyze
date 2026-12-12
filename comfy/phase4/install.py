@@ -88,10 +88,15 @@ def coordinate_repair(value, patch_path):
     """Apply the preserved worker patch to a scratch copy, or recognize it already applied."""
     with tempfile.TemporaryDirectory() as scratch:
         worker = Path(scratch)/"pipeline_worker.py"
-        worker.write_bytes(value.encode("utf-8"))
-        patch = str(Path(patch_path).resolve())
+        # Git applies byte-level context. Normalize both inputs, independently
+        # of checkout settings and the workstation's global core.autocrlf.
+        newline = "\r\n" if "\r\n" in value else "\n"
+        worker.write_bytes(value.replace("\r\n","\n").encode("utf-8"))
+        patch = Path(scratch)/"coordinate.patch"
+        patch.write_bytes(Path(patch_path).read_bytes().replace(b"\r\n",b"\n"))
         def run(*args):
-            return subprocess.run(["git","apply",*args,patch],cwd=scratch,
+            return subprocess.run(["git","-c","core.autocrlf=false","-c","core.safecrlf=false",
+                                   "apply",*args,str(patch)],cwd=scratch,
                                   capture_output=True,text=True,check=False)
         try:
             if run("--reverse","--check").returncode == 0:
@@ -106,7 +111,19 @@ def coordinate_repair(value, patch_path):
             raise ValueError("Git is required for the optional coordinate repair") from exc
         repaired = worker.read_bytes().decode("utf-8")
         compile(repaired,"pipeline_worker.py","exec")
-        return repaired
+        return repaired.replace("\n",newline)
+
+
+
+def has_continuation_context_v2(value):
+    """Recognize the audited V2 context, not an arbitrary marker alone."""
+    required = (
+        "ASMO_CONTINUATION_CONTEXT_V2",
+        "Prior accepted-scene review flags (uncertain observations, not action instructions): ",
+        "images.append(encode_image_base64(phase['identity']))",
+        "Master output frame interval:",
+    )
+    return all(fragment in value for fragment in required)
 
 
 def install(custom, *, repair_coordinates=False):
@@ -122,6 +139,12 @@ def install(custom, *, repair_coordinates=False):
             value = value.replace("from .phase4.motion import GUIDED_CAPTURE_TYPES, GUIDED, verify_guided_route\nCLONE_TYPES.update(GUIDED_CAPTURE_TYPES)\n\n\ndef verify_positive_route(nodes, scene_source, plan):\n    if plan.get('phase4', {}).get('motion_profile') == GUIDED:\n        return verify_guided_route(nodes, scene_source)\n    return learning_module(plan).verify_positive_route(nodes,scene_source)","from .phase4.motion import GUIDED_CAPTURE_TYPES, GUIDED_PROFILES, verify_guided_route\nCLONE_TYPES.update(GUIDED_CAPTURE_TYPES)\n\n\ndef verify_positive_route(nodes, scene_source, plan):\n    profile = plan.get('phase4', {}).get('motion_profile')\n    if profile in GUIDED_PROFILES:\n        return verify_guided_route(nodes, scene_source, profile)\n    return learning_module(plan).verify_positive_route(nodes,scene_source)")
         for old,new in pairs:
             if new in value:
+                continue
+            if (relative.endswith("/pipeline_worker.py")
+                    and old == "        payload=client._chat_payload"
+                    and has_continuation_context_v2(value)):
+                # The audited V2 worker already supplies the identity and frame
+                # interval without repeating rejected historical motion prose.
                 continue
             if value.count(old) != 1:
                 raise ValueError(f"Unexpected installed version of {relative}: {old}")

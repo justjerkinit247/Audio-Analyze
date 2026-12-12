@@ -44,7 +44,7 @@ class ASMOEngine:
         camera_state = CameraState()
 
         for line in lyrics:
-            timestamp_ms = line.start_ms or (line.line_number * 2000)
+            timestamp_ms = line.start_ms if line.start_ms is not None else line.line_number * 2000
 
             lock = self.beat_engine.lock_to_nearest_beat(
                 target_ms=timestamp_ms,
