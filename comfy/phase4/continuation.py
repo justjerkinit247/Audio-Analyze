@@ -19,6 +19,35 @@ LOCK = threading.Lock()
 ACTIVE = set()
 
 
+
+def reserve_run_root(parent, name):
+    """Allocate a fresh reel directory, or retain an explicit resume name."""
+    name = name.strip()
+    auto = not name or name.lower() == "auto" or name.lower().startswith("auto:")
+    if auto:
+        prefix = name[5:] if name.lower().startswith("auto:") else "gtrg"
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,50}", prefix):
+            raise ValueError("Automatic run prefix must be 1-51 letters, digits, underscores or hyphens, starting with a letter or digit")
+    elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name):
+        raise ValueError("Supply auto, auto:<prefix>, or an explicit alphanumeric run name")
+    parent = Path(parent).resolve()
+    parent.mkdir(parents=True, exist_ok=True)
+    if not auto:
+        root = parent / name
+        if root.is_symlink() or root.resolve() != root:
+            raise ValueError("Run directory must not redirect outside its path")
+        root.mkdir(exist_ok=True)
+        return root
+    for _ in range(16):
+        root = parent / (prefix + "-" + uuid.uuid4().hex[:12])
+        try:
+            root.mkdir(exist_ok=False)
+        except FileExistsError:
+            continue
+        return root
+    raise RuntimeError("Could not reserve a unique GTRG run directory")
+
+
 def run_root(directory):
     import folder_paths
     parent = Path(folder_paths.get_output_directory()).resolve()/"ASMO_1_4"
@@ -189,19 +218,20 @@ class Continuous:
                 "fps":("INT",{"default":24,"min":1,"max":120}),
                 "scenes":("INT",{"default":2,"min":1,"max":20}),
                 "attempts":("INT",{"default":1,"min":1,"max":4}),
-                "run_name":("STRING",{"default":"phase4-preview"})},
+                "run_name":("STRING",{"default":"auto","tooltip":"auto = new reel each queue; auto:prefix = new named reel; exact run ID = resume"})},
                 "optional":{"motion_profile":([BASELINE,*GUIDED_PROFILES],{"default":BASELINE})}}
 
     def execute(self, inputs, model, duration, fps, scenes, attempts, run_name, motion_profile=BASELINE):
         import av
         import folder_paths
         from server import PromptServer
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}",run_name) or len(inputs["seeds"]) != 1:
-            raise ValueError("Supply one identity seed and an alphanumeric run name")
+        if len(inputs["seeds"]) != 1:
+            raise ValueError("Supply one identity seed")
         if motion_profile not in (BASELINE,*GUIDED_PROFILES) or (motion_profile in GUIDED_PROFILES and attempts != 1):
             raise ValueError("Unknown motion profile or guided motion requires one render attempt")
-        root = Path(folder_paths.get_output_directory()).resolve()/"ASMO_1_4"/run_name
-        root.mkdir(parents=True,exist_ok=True)
+        root = reserve_run_root(Path(folder_paths.get_output_directory()).resolve()/"ASMO_1_4", run_name)
+        run_name = root.name
+        print(f"[GTRG] Run directory: {root}", flush=True)
         with av.open(inputs["audio"]) as container:
             if not container.streams.audio:
                 raise ValueError("Original soundtrack has no audio stream")
