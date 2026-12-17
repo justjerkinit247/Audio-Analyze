@@ -15,6 +15,12 @@ from phase4 import continuation
 
 
 class ClockTests(unittest.TestCase):
+    def test_terminal_status_distinguishes_machine_acceptance_from_draft(self):
+        self.assertEqual(continuation.completion_state("machine_accepted"), "complete")
+        self.assertEqual(continuation.completion_state("draft"), "complete_draft")
+        with self.assertRaisesRegex(ValueError, "Unknown export quality status"):
+            continuation.completion_state("unknown")
+
     def test_operator_canvas_matches_api_and_executed_scene_recipe(self):
         directory = Path(__file__).resolve().parents[1]/"comfy"/"workflows"
         prefix = "GTRG ASMO Final LTX 2.3 Native Local Version 1.4"
@@ -106,7 +112,8 @@ class ClockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch.object(continuation,"accepted",return_value=[{"window":windows[0]}]), \
-                 patch.object(continuation,"rpc",side_effect=server), patch.object(continuation.time,"sleep"):
+                 patch.object(continuation,"rpc",side_effect=server), \
+                 patch.object(continuation,"verify_inputs"), patch.object(continuation.time,"sleep"):
                 continuation.coordinate(root,c,"key","offline")
             self.assertEqual(posted,[2])
             status = json.loads((root/"status.json").read_text())
@@ -135,7 +142,8 @@ class ClockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch.object(continuation,"accepted",return_value=[{"window":windows[0]}]), \
-                 patch.object(continuation,"rpc",side_effect=server), patch.object(continuation.time,"sleep"):
+                 patch.object(continuation,"rpc",side_effect=server), \
+                 patch.object(continuation,"verify_inputs"), patch.object(continuation.time,"sleep"):
                 continuation.coordinate(root,config,"key","offline")
             status = json.loads((root/"status.json").read_text())
             self.assertEqual(len(history_reads),2)
@@ -162,6 +170,20 @@ class ClockTests(unittest.TestCase):
 
 
 class CoordinateInstallerTests(unittest.TestCase):
+    def test_recognizes_phase4_scene_context_with_later_motion_override(self):
+        from phase4.install import has_phase4_scene_context
+        value = """
+scene = core.select_scene(plan, clip_index)
+if 'phase4' in plan:
+    scene['phase4'] = plan['phase4']
+override = (plan.get('phase4') or {}).get('motion_override')
+if override:
+    scene = dict(scene)
+return scene
+"""
+        self.assertTrue(has_phase4_scene_context(value))
+        self.assertFalse(has_phase4_scene_context("return core.select_scene(plan, clip_index)"))
+
     def test_recognizes_complete_v2_context_without_reinserting_old_history(self):
         from phase4.install import has_continuation_context_v2
         fragments = [

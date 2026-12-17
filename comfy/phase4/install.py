@@ -126,6 +126,17 @@ def has_continuation_context_v2(value):
     return all(fragment in value for fragment in required)
 
 
+def has_phase4_scene_context(value):
+    """Recognize the phase4 scene injection even when later motion overrides follow it."""
+    required = (
+        "scene = core.select_scene(plan, clip_index)",
+        "if 'phase4' in plan:",
+        "scene['phase4'] = plan['phase4']",
+        "return scene",
+    )
+    return all(fragment in value for fragment in required)
+
+
 def install(custom, *, repair_coordinates=False):
     edits = {}
     for relative, pairs in HOOKS.items():
@@ -146,6 +157,10 @@ def install(custom, *, repair_coordinates=False):
                 # The audited V2 worker already supplies the identity and frame
                 # interval without repeating rejected historical motion prose.
                 continue
+            if (relative.endswith("/nodes.py")
+                    and old == "return core.select_scene(plan, clip_index)"
+                    and has_phase4_scene_context(value)):
+                continue
             if value.count(old) != 1:
                 raise ValueError(f"Unexpected installed version of {relative}: {old}")
             value = value.replace(old,new)
@@ -153,7 +168,8 @@ def install(custom, *, repair_coordinates=False):
         edits[path] = value.replace("\n",newline).encode()
     package = custom/"ComfyUI_AudioAnalyze_RenderBridge"/"phase4"
     package.mkdir(exist_ok=True)
-    for name in ("timeline.py","storage.py","continuation.py","motion.py","semantic_motion.py","native_recipe.json"):
+    for name in ("timeline.py","storage.py","continuation.py","motion.py","semantic_motion.py",
+                 "operator_review.py","review_routes.py","native_recipe.json"):
         edits[package/name] = (HERE/name).read_bytes()
     backup = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     for path,data in edits.items():

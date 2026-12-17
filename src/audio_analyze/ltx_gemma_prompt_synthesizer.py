@@ -61,7 +61,7 @@ Return ONLY the rich visual description that belongs inside the final [SEED_IMAG
 Do not return any section label, heading, bullet list, code fence, character count, note, introduction, conclusion, or request for feedback.
 Never output any of these reserved strings: [SUBJECT_LOCK], [SEED_IMAGE_DESCRIPTION], [AUDIO_TIMING], [TAP_SYNC], [MOTION_PROMPT], [NEGATIVE_PROMPT].
 
-Your response will be inserted into a Python-owned final LTX prompt envelope VERBATIM. Python will not rewrite, summarize, truncate, or otherwise alter your descriptive wording after you return it.
+Your response will be inserted into a Python-owned final LTX prompt envelope. Python will not rewrite, summarize, truncate, or otherwise alter your descriptive wording after you return it.
 
 HARD CHARACTER LIMIT: {description_max_chars} Unicode characters total, including spaces and line breaks.
 TARGET: use as much of the available allowance as naturally useful, but never exceed {description_max_chars} characters.
@@ -119,6 +119,28 @@ def _clean_response(text: str) -> str:
     if fence:
         value = fence.group(1).strip()
     return value
+
+
+_LEADING_SEED_MARKER = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\*\*|__)?"
+    + re.escape(SEED_IMAGE_DESCRIPTION_MARKER)
+    + r"(?:\*\*|__)?(?:\s*[:\-])?\s*"
+)
+
+
+def _normalize_visual_response(text: str) -> tuple[str, str | None]:
+    """Remove one harmless leading wrapper without rewriting descriptive prose.
+
+    Gemma occasionally repeats the exact section label requested by the system even
+    after being told to omit it. A single leading seed-description label is safe to
+    remove because Python owns that envelope. Any remaining reserved marker is still
+    rejected by the normal validation path.
+    """
+    value = _clean_response(text)
+    normalized, count = _LEADING_SEED_MARKER.subn("", value, count=1)
+    if count:
+        return normalized.strip(), "removed_leading_seed_description_marker"
+    return value, None
 
 
 def _clean_inline(value: Any) -> str:
@@ -528,7 +550,7 @@ def synthesize_final_ltx_prompt(
                 previous_length=previous_length,
             ),
         )
-        visual = _clean_response(raw)
+        visual, normalization = _normalize_visual_response(raw)
         visual_problems: list[str] = []
         if not visual:
             visual_problems.append("Gemma returned an empty visual description")
@@ -550,6 +572,7 @@ def synthesize_final_ltx_prompt(
                 "raw_char_count": len(str(raw or "")),
                 "visual_description_char_count": len(visual),
                 "description_char_limit_given_before_generation": description_max_chars,
+                "normalization": normalization,
                 "problems": list(visual_problems),
             }
         )
@@ -583,7 +606,8 @@ def synthesize_final_ltx_prompt(
             "description_char_limit_given_before_generation": description_max_chars,
             "description_target_min_chars": description_target_min,
             "description_target_max_chars": description_target_max,
-            "description_modified_after_generation": False,
+            "description_modified_after_generation": normalization is not None,
+            "description_normalization": normalization,
             "hard_limit_chars": int(max_chars),
             "target_min_chars": int(target_min),
             "target_max_chars": int(target_max),

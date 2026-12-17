@@ -1,6 +1,7 @@
 """A short user submission starts a local coordinator. Each child is a normal Comfy job."""
 from pathlib import Path
 import hashlib
+import copy
 import json
 import re
 import threading
@@ -9,8 +10,8 @@ import urllib.request
 import uuid
 
 from .storage import (accepted, assemble, atomic_json, digest, load, save_scene,
-                      validate_audio_length, verify_input_hashes)
-from .timeline import LTX, request_clock
+                      verify_inputs, checkpoint_quality, validate_audio_length)
+from .timeline import LTX, FAST, FAST_ENCODER, request_clock
 from .motion import (BASELINE, GUIDED, SEMANTIC, GUIDED_PROFILES, BeatTracks, add_motion_route, cue_times,
                      measured_guide_evidence, reference_downscale, LORA)
 
@@ -58,6 +59,21 @@ def run_root(directory):
 
 
 def graph(config, root, index):
+    profile = config.get("motion_profile", BASELINE)
+    if profile not in (BASELINE, *GUIDED_PROFILES):
+        raise ValueError("Unknown motion profile")
+    if "canvas" in config:
+        if profile != BASELINE:
+            raise ValueError("Select the dedicated LTX 2.3 API for an automatic IC-LoRA guide")
+        result = copy.deepcopy(config["canvas"])
+        for node in result.values():
+            if node["class_type"] == "AAOSceneWindow":
+                node["inputs"].update(run_directory=str(root),scene_index=index)
+            elif node["class_type"] == "AAOContinuous":
+                node["inputs"]["scene_execution"] = True
+        return result
+    if config.get("model") == FAST:
+        raise ValueError("FAST requires the connected Version 1.4 FAST production canvas")
     recipe = load(HERE/"native_recipe.json")
     fps = config["fps"]
     recipe["plan"] = dict(class_type="AAOContinuationPlan",inputs=dict(directory=str(root),index=index))
@@ -78,13 +94,10 @@ def graph(config, root, index):
                                 ("25","video_latent",["23",0])):
         if recipe[ident]["inputs"].get(port) != expected:
             raise ValueError(f"Incompatible native latent or seed connection at {ident}.{port}")
-    profile = config.get("motion_profile", BASELINE)
     if profile in GUIDED_PROFILES:
         if config["attempts"] != 1:
             raise ValueError("Guided motion requires exactly one render attempt until retry capture is verified")
         return add_motion_route(recipe,profile)
-    if profile != BASELINE:
-        raise ValueError("Unknown motion profile")
     return recipe
 
 
@@ -117,8 +130,25 @@ def guided_model_preflight():
 def rpc(base, path, data=None):
     body = json.dumps(data).encode() if data is not None else None
     req = urllib.request.Request(base+path, data=body, headers={"Content-Type":"application/json"})
-    with urllib.request.urlopen(req, timeout=30) as response:
-        return json.load(response)
+    # A loaded GTX 1070 can leave the local HTTP loop unresponsive during
+    # offloading. Retry only reads. Retrying a submission could start two jobs.
+    for attempt in range(12):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as response:
+                return json.load(response)
+        except (TimeoutError, urllib.error.URLError) as exc:
+            if data is not None or isinstance(exc, urllib.error.HTTPError) or attempt==11:
+                raise
+            time.sleep(3)
+
+
+def completion_state(quality_status):
+    """Return an unambiguous terminal state for the exported quality class."""
+    if quality_status == "machine_accepted":
+        return "complete"
+    if quality_status == "draft":
+        return "complete_draft"
+    raise ValueError(f"Unknown export quality status: {quality_status}")
 
 
 def execution_failure(item):
@@ -139,30 +169,47 @@ def execution_failure(item):
     return {"event": "unknown"}
 
 
-def coordinate(root, config, key, base):
+def coordinate(root, config, key, base, client_id=None):
     status = root/"status.json"
     index = None
     job = None
     failure = None
     try:
+        verify_inputs(config)
         rows = accepted(root,key,config["windows"])
+        pending = root/"review_pending.json"
+        if pending.exists() and load(pending)["scene"] <= len(rows):
+            pending.unlink()  # checkpoint committed before interruption
         if len(rows)==len(config["windows"]) and status.exists():
             old = load(status)
-            if old.get("state")=="complete" and (root/"continuous.mp4").is_file():
-                if old["export"].get("sha256")==digest(root/"continuous.mp4"):
+            old_export = old.get("export", {})
+            old_path = Path(old_export.get("path", root/"continuous.mp4"))
+            if "quality_status" in old_export:
+                expected_state = completion_state(old_export["quality_status"])
+                if (old.get("state")==expected_state and old_path.parent == root and old_path.is_file()
+                        and old_export.get("sha256")==digest(old_path)):
                     return
         for window in config["windows"][len(rows):]:
             index = window["index"]
             job = None
+            pending = root/"review_pending.json"
+            if pending.exists() and load(pending)["scene"]==index:
+                atomic_json(status,dict(state="review_required",**load(pending)))
+                return
             prompt = graph(config, root, index)
             queue = rpc(base,"/queue")
             jobs = queue["queue_running"] + queue["queue_pending"]
-            ids = [j[1] for j in jobs if j[2].get("save",{}).get("inputs",{}).get("directory")==str(root)]
+            ids = [j[1] for j in jobs if any(n.get("inputs",{}).get("run_directory",n.get("inputs",{}).get("directory"))==str(root)
+                                             for n in j[2].values())]
             if ids:
                 raise RuntimeError("An earlier scene job is still active. Resume after it ends.")
-            atomic_json(status,dict(state="submitting",scene=index))
-            job = rpc(base,"/prompt",dict(prompt=prompt,client_id=uuid.uuid4().hex))["prompt_id"]
-            atomic_json(status,dict(state="rendering",scene=index,prompt_id=job))
+            verify_inputs(config)
+            atomic_json(status,dict(state="submitting",scene=index,completed_scenes=len(rows)))
+            submission = dict(prompt=prompt,client_id=client_id or uuid.uuid4().hex)
+            if (root/"editor-workflow.json").is_file():
+                submission["extra_data"] = {"extra_pnginfo":{"workflow":load(root/"editor-workflow.json")}}
+            job = rpc(base,"/prompt",submission)["prompt_id"]
+            atomic_json(status,dict(state="rendering",scene=index,prompt_id=job,completed_scenes=len(rows)))
             while True:
                 time.sleep(3)
                 item = rpc(base,"/history/"+job).get(job)
@@ -170,23 +217,32 @@ def coordinate(root, config, key, base):
                     queue = rpc(base,"/queue")
                     if any(j[1]==job for j in queue["queue_running"]+queue["queue_pending"]):
                         continue
-                    # The job can finish between history and queue snapshots.
+                    # The job can finish between the history and queue snapshots.
                     item = rpc(base,"/history/"+job).get(job)
                     if item is None:
                         raise RuntimeError(f"Scene {index} was cancelled or its history was cleared")
                 if item["status"]["status_str"] != "success":
+                    if len(accepted(root,key,config["windows"])) == index:
+                        break  # A post-checkpoint failure must not discard completed work.
+                    pending = root/"review_pending.json"
+                    if pending.exists() and load(pending)["scene"]==index:
+                        atomic_json(status,dict(state="review_required",prompt_id=job,**load(pending)))
+                        return
                     failure = execution_failure(item)
                     raise RuntimeError(f"Scene {index} failed. See ComfyUI history {job}")
                 break
             rows = accepted(root,key,config["windows"])
             if len(rows) != index:
-                raise RuntimeError("Child finished without its accepted checkpoint")
+                raise RuntimeError("Child finished without its usable checkpoint")
         index = None
         job = None
         atomic_json(status,dict(state="assembling"))
-        result = assemble(root,rows,config)
-        result["sha256"] = digest(root/"continuous.mp4")
-        atomic_json(status,dict(state="complete",export=result))
+        result = Export.finish(root,rows,config)
+        result["sha256"] = digest(result["path"])
+        quality_status = result["quality_status"]
+        atomic_json(status,dict(state=completion_state(quality_status),quality_status=quality_status,
+                                machine_verified=quality_status=="machine_accepted",
+                                completed_scenes=len(rows),export=result))
     except Exception as exc:
         details = dict(state="failed",error=str(exc))
         if index is not None:
@@ -213,22 +269,51 @@ class Continuous:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required":{"inputs":("AAO_CONFIG",),"model":([LTX],),
-                "duration":("FLOAT",{"default":4.0,"min":2.0,"max":400.0}),
+        return {"required":{"inputs":("AAO_CONFIG",),"model":([LTX, FAST],),
+                "duration":("FLOAT",{"default":4.0,"min":2.0,"max":400.0,"tooltip":"Total video duration across all scenes, in seconds."}),
                 "fps":("INT",{"default":24,"min":1,"max":120}),
                 "scenes":("INT",{"default":2,"min":1,"max":20}),
                 "attempts":("INT",{"default":1,"min":1,"max":4}),
                 "run_name":("STRING",{"default":"auto","tooltip":"auto = new reel each queue; auto:prefix = new named reel; exact run ID = resume"})},
-                "optional":{"motion_profile":([BASELINE,*GUIDED_PROFILES],{"default":BASELINE})}}
+                "optional":{"output_path":("STRING",{"forceInput":True,"lazy":True}),
+                            "scene_execution":("BOOLEAN",{"forceInput":True}),
+                            "resume_accepted_from":("STRING",{"default":"","tooltip":"Optional existing run name. Copy its verified accepted scenes with provenance when the inputs and timing match."}),
+                            "motion_profile":([BASELINE,*GUIDED_PROFILES],{"default":BASELINE})},
+                "hidden":{"prompt":"PROMPT","unique_id":"UNIQUE_ID","extra_pnginfo":"EXTRA_PNGINFO"}}
 
-    def execute(self, inputs, model, duration, fps, scenes, attempts, run_name, motion_profile=BASELINE):
+    def check_lazy_status(self, scene_execution=False, output_path=None, **kwargs):
+        return ["output_path"] if scene_execution and output_path is None else []
+
+    def execute(self, inputs, model, duration, fps, scenes, attempts, run_name,
+                output_path=None, scene_execution=False, prompt=None, unique_id=None, extra_pnginfo=None,
+                resume_accepted_from="", motion_profile=BASELINE):
+        if scene_execution:
+            if not output_path:
+                raise ValueError("Missing scene checkpoint")
+            return {"ui":{"text":[output_path]},"result":(output_path,)}
         import av
         import folder_paths
         from server import PromptServer
-        if len(inputs["seeds"]) != 1:
-            raise ValueError("Supply one identity seed")
-        if motion_profile not in (BASELINE,*GUIDED_PROFILES) or (motion_profile in GUIDED_PROFILES and attempts != 1):
-            raise ValueError("Unknown motion profile or guided motion requires one render attempt")
+        if not inputs["seeds"]:
+            raise ValueError("Supply at least one seed")
+        if motion_profile not in (BASELINE,*GUIDED_PROFILES):
+            raise ValueError("Unknown motion profile")
+        if motion_profile in GUIDED_PROFILES:
+            if model != LTX or attempts != 1:
+                raise ValueError("Automatic IC-LoRA guides require LTX 2.3 and exactly one attempt")
+            if prompt and "output_path" in prompt[unique_id]["inputs"]:
+                raise ValueError("Use the dedicated LTX 2.3 automatic guide API, not a custom canvas")
+        # GTRG_FOLDER_SEEDS_V14: one independent scene per supplied image.
+        multi_seed = len(inputs["seeds"]) > 1
+        if multi_seed:
+            if len(inputs["seeds"]) > 20:
+                raise ValueError("Version 1.4 supports at most 20 scenes per reel; split the folder into runs, no images were silently omitted")
+            if scenes < 1:
+                raise ValueError("Scene count must be positive")
+            seconds_per_scene = duration / scenes
+            scenes = len(inputs["seeds"])
+            duration = seconds_per_scene * scenes
+            print(f"[GTRG] Folder/list mode: {scenes} seeds, {seconds_per_scene:g}s each, {duration:g}s total", flush=True)
         root = reserve_run_root(Path(folder_paths.get_output_directory()).resolve()/"ASMO_1_4", run_name)
         run_name = root.name
         print(f"[GTRG] Run directory: {root}", flush=True)
@@ -236,25 +321,46 @@ class Continuous:
             if not container.streams.audio:
                 raise ValueError("Original soundtrack has no audio stream")
             rate = container.streams.audio[0].codec_context.sample_rate
-        windows = request_clock(model,duration,scenes,fps,rate)
+        windows = request_clock(model,duration,scenes,fps,rate,overlap=0 if multi_seed else 1)
+        validate_audio_length(inputs["audio"], rate, windows[-1]["audio_end"])
+        from PIL import Image
+        for seed in inputs["seeds"]:
+            with Image.open(seed) as image:
+                image.verify()
         files = [inputs["audio"],*inputs["seeds"]]+([inputs["lyrics"]] if inputs["lyrics"] else [])
-        config = dict(version="1.4", strategy="last_frame_auto",model=model,inputs=inputs,
+        files += [str(Path(p).with_suffix(".asmo.json")) for p in inputs["seeds"] if Path(p).with_suffix(".asmo.json").is_file()]
+        config = dict(version="1.4", strategy="one_seed_per_scene" if multi_seed else "last_frame_auto",model=model,inputs=inputs,
                       input_hashes={p:digest(p) for p in files},fps=fps,rate=rate,attempts=attempts,
                       windows=windows,adapter_hashes={p.name:digest(p) for p in
                       [*HERE.glob("*.py"),HERE/"native_recipe.json",HERE.parent/"asmo_loop.py",
                        HERE.parent/"nodes.py",HERE.parent/"pipeline_worker.py"]})
-        if motion_profile == SEMANTIC and any(w["count"]>4*fps for w in windows):
-            raise ValueError("Semantic pilot supports at most four seconds per scene")
         config["motion_profile"] = motion_profile
+        if motion_profile == SEMANTIC and any(w["count"] > 4*fps for w in windows):
+            raise ValueError("Semantic pilot supports at most four seconds per scene")
+        verify_inputs(config)
         if motion_profile in GUIDED_PROFILES:
             guided_capture_preflight(config,root)
             config["motion_reference_downscale_factor"] = guided_model_preflight()
-        validate_audio_length(inputs["audio"], rate, windows[-1]["audio_end"])
-        verify_input_hashes(config["input_hashes"])
         source = Path(inputs["repo"])/"src"/"audio_analyze"
         if not source.is_dir():
             raise ValueError("Audio Analyze source directory is missing")
         config["repository_modules"] = {str(p.relative_to(source)):digest(p) for p in source.rglob("*.py")}
+        if prompt and "output_path" in prompt[unique_id]["inputs"]:
+            config["canvas"] = capture_canvas(prompt, unique_id, model)
+            config["canvas"][unique_id]["inputs"]["run_name"] = run_name
+            from comfy_execution.graph import DynamicPrompt
+            from ..asmo_loop import capture_recipe
+            canvas = config["canvas"]
+            gate = next(ident for ident, node in canvas.items()
+                        if node["class_type"] == "AAOASMOMotionLoop")
+            capture_recipe(DynamicPrompt(canvas), gate, inputs)
+
+        if model == FAST and "canvas" not in config:
+            raise ValueError("Open the full Version 1.4 FAST production workflow")
+        if model == FAST:
+            config["render_size"] = fast_render_size(config["canvas"])
+            orch = HERE.parent.parent/"ComfyUI_AudioAnalyze_Orchestration"
+            config["orchestration_hashes"] = {p.name:digest(p) for p in orch.glob("*.py")}
         key = hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
         with LOCK:
             if root in ACTIVE:
@@ -263,9 +369,16 @@ class Continuous:
             if manifest.exists() and load(manifest)["key"] != key:
                 raise ValueError("Resume configuration changed. Choose another run name.")
             atomic_json(manifest,dict(key=key,config=config))
+            if resume_accepted_from:
+                from .operator_review import recover_approved
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}",resume_accepted_from) or resume_accepted_from==run_name:
+                    raise ValueError("Choose a different source run name for recovery")
+                recover_approved(run_root(root.parent/resume_accepted_from),root,config,key)
+            if extra_pnginfo and extra_pnginfo.get("workflow"):
+                atomic_json(root/"editor-workflow.json",extra_pnginfo["workflow"])
             ACTIVE.add(root)
         base = f"http://127.0.0.1:{PromptServer.instance.port}"
-        threading.Thread(target=coordinate,args=(root,config,key,base),daemon=True).start()
+        threading.Thread(target=coordinate,args=(root,config,key,base,PromptServer.instance.client_id),daemon=True).start()
         message = str(root/"status.json")
         return {"ui":{"text":[message]},"result":(message,)}
 
@@ -284,37 +397,54 @@ class Plan:
         return {"required":{"directory":("STRING",),"index":("INT",{"min":1})}}
 
     def execute(self,directory,index):
-        from ..nodes import planner_core
+        return self.build(*self.resolve(directory,index))
+
+    @staticmethod
+    def resolve(directory,index):
         root = run_root(directory)
         manifest = load(root/"manifest.json")
         c = manifest["config"]
         rows = accepted(root,manifest["key"],c["windows"])
-        if not 1 <= index <= len(c["windows"]) or index != len(rows)+1:
+        if index != len(rows)+1:
             raise ValueError("Scene order changed")
         w = c["windows"][index-1]
         inputs = c["inputs"].copy()
-        verify_input_hashes(c["input_hashes"])
-        if rows:
+        if any(digest(p)!=v for p,v in c["input_hashes"].items()):
+            raise ValueError("Original inputs changed during run")
+        if c["strategy"] == "one_seed_per_scene":
+            inputs["seeds"] = [c["inputs"]["seeds"][index-1]]
+            inputs.pop("continuation_identity", None)
+        elif rows:
             inputs["seeds"] = [str(root/f"scene_{index-1:03}"/"anchor.png")]
+            inputs["continuation_identity"] = c["inputs"]["seeds"][0]
+        return directory,index,c,w,inputs,rows
+
+    @staticmethod
+    def build(directory,index,c,w,inputs,rows):
+        from ..nodes import planner_core
         core = planner_core()
         started = time.time()
         import torch
         if torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats()
-        plan = core.run_worker(inputs,provider="ollama",ollama_model="gemma3:4b",aspect_ratio="9:16",
-                               scene_seconds=w["count"]/c["fps"],start_seconds=w["start"]/c["fps"],
-                               continuous_grid=True)
+        options = dict(provider="ollama",ollama_model="gemma3:4b",aspect_ratio="9:16",
+                       scene_seconds=w["count"]/c["fps"],start_seconds=w["start"]/c["fps"],continuous_grid=True)
+        if c.get("render_size"):
+            options["render_size"] = c["render_size"]
+        plan = core.run_worker(inputs, **options)
         scene = core.select_scene(plan,1)
         for field,frame in (("start",w["start"]),("end",w["end"])):
             if abs(scene["scene"][field]-frame/c["fps"]) > 0.00051:
                 raise ValueError("Semantic plan does not cover requested master interval")
         plan["phase4"] = dict(window=w,rate=c["rate"],fps=c["fps"],started=started,root=directory,
-                              identity=c["inputs"]["seeds"][0],model=c["model"],
+                              identity=c["inputs"]["seeds"][index-1 if c["strategy"] == "one_seed_per_scene" else 0],model=c["model"],
                               history=[dict(index=r["window"]["index"],prompt=r["review"]["positive_sent_to_ltx"],
-                                            observation=r["review"].get("gemma_review")) for r in rows])
+                                            observation=r["review"].get("gemma_review")) for r in rows] if c["strategy"] != "one_seed_per_scene" else [])
         plan["phase4"]["motion_profile"] = c.get("motion_profile",BASELINE)
         if c.get("motion_profile",BASELINE) in GUIDED_PROFILES:
             plan["phase4"]["motion_cues"] = cue_times(scene)
+        if c.get("render_size"):
+            plan["phase4"]["render_size"] = c["render_size"]
         return (plan,)
 
 
@@ -334,7 +464,7 @@ class Save:
         root = run_root(directory)
         meta = context["plan"]["phase4"]
         manifest = load(root/"manifest.json")
-        verify_input_hashes(manifest["config"]["input_hashes"])
+        verify_inputs(manifest["config"])
         windows = manifest["config"]["windows"]
         if not 1 <= index <= len(windows) or directory != meta["root"] or meta["window"] != windows[index-1]:
             raise ValueError("Invalid accepted scene context")
@@ -358,5 +488,256 @@ class Save:
         return ()
 
 
+class Window:
+    CATEGORY = Plan.CATEGORY
+    FUNCTION = "execute"
+    RETURN_TYPES = ("AAO_WINDOW","INT","INT")
+    RETURN_NAMES = ("scene_window","master_fps","attempt_limit")
+    DESCRIPTION = "Read the master timeline and verified checkpoints. Multiple seeds use one original image per scene; one seed uses the previous usable checkpoint frame thereafter."
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required":{"inputs":("AAO_CONFIG",)}, "optional":{
+            "run_directory":("STRING",{"forceInput":True}), "scene_index":("INT",{"forceInput":True})}}
+
+    def execute(self,inputs,run_directory=None,scene_index=None):
+        ticket = Plan.resolve(run_directory,scene_index)
+        config = ticket[2]
+        if json.dumps(inputs,sort_keys=True) != json.dumps(config["inputs"],sort_keys=True):
+            raise ValueError("Canvas inputs differ from the master timeline")
+        return {"ui":{"text":[json.dumps(dict(window=ticket[3],seed=ticket[4]["seeds"][0],
+                                              original_identity=config["inputs"]["seeds"][scene_index-1 if config["strategy"] == "one_seed_per_scene" else 0]),indent=2)]},
+                "result":(ticket,config["fps"],config["attempts"])}
+
+
+class ScenePlan:
+    CATEGORY = Plan.CATEGORY
+    FUNCTION = "execute"
+    RETURN_TYPES = Plan.RETURN_TYPES
+    DESCRIPTION = "Runs the existing audio analysis, onset and beat detection, seed analysis, optional lyric timing and local Gemma semantic planner for this window."
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required":{"window":("AAO_WINDOW",)}}
+
+    def execute(self,window):
+        result = Plan.build(*window)
+        scene = result[0]["plan"]["results"][0]
+        fields = ("scene","seed_image_analysis","audio_timing","tap_sync","gemma_final_prompt_synthesis")
+        evidence = {k:scene[k] for k in fields if k in scene}
+        evidence["source_plan"] = result[0]["plan_path"]
+        evidence["lyrics"] = window[4].get("lyrics")
+        return {"ui":{"text":[json.dumps(evidence,indent=2,ensure_ascii=False)]},"result":result}
+
+
+class Checkpoint:
+    CATEGORY = Plan.CATEGORY
+    FUNCTION = "execute"
+    RETURN_TYPES = ("AAO_CHECKPOINT",)
+    DESCRIPTION = "Persist reviewed trimmed frames with their quality class and save the exact final frame as the next seed."
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required":{"images":("IMAGE",),"context":("AAO_RENDER_CONTEXT",),
+                            "timing":("STRING",),"window":("AAO_WINDOW",)}}
+
+    def execute(self,images,context,timing,window):
+        directory,index = window[:2]
+        Save().execute(images,context,timing,directory,index)
+        return ((directory,index),)
+
+
+class Export:
+    CATEGORY = Plan.CATEGORY
+    FUNCTION = "execute"
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("output_path",)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required":{"checkpoint":("AAO_CHECKPOINT",)}}
+
+    @staticmethod
+    def finish(root,rows,config):
+        receipt = root/"export.json"
+        signature = [r["hashes"]["scene.mkv"] for r in rows]
+        verify_inputs(config)
+        if receipt.exists():
+            old = load(receipt)
+            target = Path(old["result"].get("path",root/"continuous.mp4"))
+            expected = [r["window"]["index"] for r in rows if checkpoint_quality(r["review"]) != "machine_accepted"]
+            if (old["sources"]==signature and old["result"].get("draft_scenes")==expected
+                    and target.parent == root and target.is_file() and digest(target)==old["result"]["sha256"]):
+                return old["result"]
+        result = assemble(root,rows,config)
+        result["sha256"] = digest(result["path"])
+        atomic_json(receipt,dict(sources=signature,result=result))
+        return result
+
+    def execute(self,checkpoint):
+        directory,index = checkpoint
+        root = run_root(directory)
+        manifest = load(root/"manifest.json")
+        config = manifest["config"]
+        if index != len(config["windows"]):
+            return (str(root/f"scene_{index:03}"/"accepted.json"),)
+        rows = accepted(root,manifest["key"],config["windows"])
+        return (self.finish(root,rows,config)["path"],)
+
+
+def fast_render_size(canvas):
+    """Use the actual fixed canvas dimensions for every image analysis and render."""
+    latent, = [n["inputs"] for n in canvas.values() if n["class_type"] == "EmptyLTXVLatentVideo"]
+    width,height = latent["width"],latent["height"]
+    if (type(width) is not int or type(height) is not int or min(width,height)<32 or
+            width%32 or height%32 or width*16 != height*9):
+        raise ValueError("FAST needs fixed 9:16 dimensions divisible by 32")
+    for node in canvas.values():
+        if node["class_type"] == "ImageScale":
+            args = node["inputs"]
+            if (args.get("width"),args.get("height")) != (width,height):
+                raise ValueError("ImageScale dimensions must match the master video latent")
+    return [width,height]
+
+
+def capture_canvas(prompt, controller, model):
+    """Capture the connected production graph, preserving IDs for Comfy execution highlights."""
+    allowed = {n["class_type"] for n in load(HERE/"native_recipe.json").values()}
+    allowed.update({"AAOInputs","AAOSceneWindow","AAOWindowPlan","AAOValidatePlan",
+                    "AAOSceneRenderInputs","AAOASMOMotionLoop","AAOFinishScene",
+                    "AAOCheckpointAccepted","AAOExportContinuous","AAOContinuous"})
+    allowed.update({"ImageScale", "ASMOAutomaticTrajectoryV1", "LTXVDrawTracks",
+                    "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "LTXVCropGuides"})
+    allowed.update({"CLIPLoader", "LTXVScheduler","ManualSigmas","LTXVAddGuide","LTXVCropGuides","ASMODynamicRGBGuide"})
+    captured = {}
+    def visit(ident,active):
+        if ident in active:
+            raise ValueError("Cycle in scene graph")
+        if ident in captured:
+            return
+        node = prompt[ident]
+        kind,inputs = node["class_type"],node["inputs"]
+        if kind not in allowed:
+            raise ValueError(f"Unsupported node in the native render path: {kind}")
+        if "ckpt_name" in inputs and inputs["ckpt_name"] != model:
+            raise ValueError("All native loaders must use the selected model")
+        for val in inputs.values():
+            if isinstance(val,list):
+                visit(val[0],active|{ident})
+        captured[ident] = dict(class_type=kind,inputs=copy.deepcopy(inputs))
+    visit(controller,set())
+    def one(kind):
+        ids = [k for k,n in captured.items() if n["class_type"]==kind]
+        if len(ids)!=1:
+            raise ValueError(f"Expected one connected {kind}")
+        return ids[0]
+    def require(target,port,source,slot):
+        if captured[one(target)]["inputs"].get(port)!=[one(source),slot]:
+            raise ValueError(f"Required connection: {source} to {target}.{port}")
+    for target,port,source,slot in (
+        ("AAOContinuous","output_path","AAOExportContinuous",0),
+        ("AAOExportContinuous","checkpoint","AAOCheckpointAccepted",0),
+        ("AAOCheckpointAccepted","images","AAOFinishScene",0),
+        ("AAOCheckpointAccepted","timing","AAOFinishScene",3),
+        ("AAOCheckpointAccepted","context","AAOASMOMotionLoop",1),
+        ("AAOFinishScene","images","AAOASMOMotionLoop",0),
+        ("AAOFinishScene","render_context","AAOASMOMotionLoop",1),
+
+        ("AAOASMOMotionLoop","max_attempts","AAOSceneWindow",2),
+        ("AAOSceneRenderInputs","fps","AAOSceneWindow",1),
+        ("EmptyLTXVLatentVideo","length","AAOSceneRenderInputs",3),
+        ("LTXVConditioning","frame_rate","AAOSceneRenderInputs",4),
+
+        ):
+        require(target,port,source,slot)
+
+    guided = model == FAST and any(
+        n["class_type"] == "ASMODynamicRGBGuide"
+        for n in captured.values()
+    )
+
+    if guided:
+        for target,port,source,slot in (
+            ("AAOASMOMotionLoop","images","VAEDecodeTiled",0),
+            ("AAOASMOMotionLoop","render_context","AAOSceneRenderInputs",7),
+            ("AAOASMOMotionLoop","seed_image","AAOSceneRenderInputs",0),
+            ("ASMODynamicRGBGuide","image","AAOSceneRenderInputs",0),
+            ("ASMODynamicRGBGuide","render_context","AAOSceneRenderInputs",7),
+            ("ASMODynamicRGBGuide","frames","AAOSceneRenderInputs",3),
+            ("ASMODynamicRGBGuide","fps","AAOSceneRenderInputs",4),
+            ("LTXVImgToVideoInplace","image","ASMODynamicRGBGuide",1),
+            ("LTXVImgToVideoInplace","latent","EmptyLTXVLatentVideo",0),
+            ("LTXVImgToVideoInplace","vae","CheckpointLoaderSimple",2),
+            ("LTXVAddGuide","image","ASMODynamicRGBGuide",0),
+            ("LTXVAddGuide","latent","LTXVImgToVideoInplace",0),
+            ("LTXVAddGuide","positive","LTXVConditioning",0),
+            ("LTXVAddGuide","negative","LTXVConditioning",1),
+            ("LTXVAddGuide","vae","CheckpointLoaderSimple",2),
+            ("CFGGuider","model","CheckpointLoaderSimple",0),
+            ("CFGGuider","positive","LTXVAddGuide",0),
+            ("CFGGuider","negative","LTXVAddGuide",1),
+            ("SamplerCustomAdvanced","latent_image","LTXVAddGuide",2),
+            ("SamplerCustomAdvanced","sigmas","ManualSigmas",0),
+            ("LTXVCropGuides","positive","LTXVAddGuide",0),
+            ("LTXVCropGuides","negative","LTXVAddGuide",1),
+            ("VAEDecodeTiled","samples","LTXVCropGuides",2),
+            ("VAEDecodeTiled","vae","CheckpointLoaderSimple",2)):
+            require(target,port,source,slot)
+
+        crop = captured[one("LTXVCropGuides")]["inputs"]["latent"]
+        if crop[0] != one("SamplerCustomAdvanced"):
+            raise ValueError("Guide crop is disconnected.")
+
+        encoder = captured[one("CLIPLoader")]["inputs"]
+        if encoder.get("clip_name") != FAST_ENCODER or encoder.get("type") != "ltxv":
+            raise ValueError("Incorrect LTX 2B text encoder.")
+
+        return captured
+
+    require("LTXVImgToVideoInplace","image","LTXVPreprocess",0)
+
+    if model == FAST:
+        forbidden = {"LTXAVTextEncoderLoader", "LTXVAudioVAELoader", "LTXVEmptyLatentAudio",
+                     "LTXVConcatAVLatent", "LTXVSeparateAVLatent", "LoraLoaderModelOnly",
+                     "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "LTXVCropGuides",
+                     "ASMOAutomaticTrajectoryV1", "LTXVDrawTracks"}
+        if any(n["class_type"] in forbidden for n in captured.values()):
+            raise ValueError("FAST cannot use the LTX 2.3 joint A/V or IC-LoRA render path")
+        if captured[one("CLIPLoader")]["inputs"].get("clip_name") != FAST_ENCODER or captured[one("CLIPLoader")]["inputs"].get("type") != "ltxv":
+            raise ValueError("FAST requires the installed LTXV T5 XXL encoder")
+        for target,port,source,slot in (
+            ("CFGGuider","model","CheckpointLoaderSimple",0),
+            ("CFGGuider","positive","LTXVConditioning",0),
+            ("CFGGuider","negative","LTXVConditioning",1),
+            ("LTXVImgToVideoInplace","latent","EmptyLTXVLatentVideo",0),
+            ("LTXVImgToVideoInplace","vae","CheckpointLoaderSimple",2),
+            ("LTXVScheduler","latent","LTXVImgToVideoInplace",0),
+            ("SamplerCustomAdvanced","latent_image","LTXVImgToVideoInplace",0),
+            ("SamplerCustomAdvanced","sigmas","LTXVScheduler",0),
+            ("VAEDecodeTiled","samples","SamplerCustomAdvanced",0),
+            ("VAEDecodeTiled","vae","CheckpointLoaderSimple",2)):
+            require(target,port,source,slot)
+        for node in captured.values():
+            if node["class_type"] == "CLIPTextEncode" and node["inputs"].get("clip") != [one("CLIPLoader"),0]:
+                raise ValueError("FAST text encoding must use the LTXV T5 encoder")
+    else:
+        require("LTXVEmptyLatentAudio","frames_number","AAOSceneRenderInputs",3)
+        require("LTXVEmptyLatentAudio","frame_rate","AAOSceneRenderInputs",4)
+    def require_image_source(target, source):
+        connection = captured[one(target)]["inputs"]["images" if target == "AAOASMOMotionLoop" else "image"]
+        if captured[connection[0]]["class_type"] == "ImageScale" and connection[1] == 0:
+            connection = captured[connection[0]]["inputs"]["image"]
+        if connection != [one(source), 0]:
+            raise ValueError(f"Required image source: {source} to {target}")
+    require_image_source("AAOASMOMotionLoop", "VAEDecodeTiled")
+    require_image_source("LTXVPreprocess", "AAOSceneRenderInputs")
+    return captured
+
+
 NODES = {"AAOContinuous":Continuous,"AAOContinuationPlan":Plan,"AAOContinuationSave":Save,
-         "AAOBeatTracks":BeatTracks}
+         "AAOSceneWindow":Window,"AAOWindowPlan":ScenePlan,"AAOCheckpointAccepted":Checkpoint,
+         "AAOExportContinuous":Export,"AAOBeatTracks":BeatTracks}
