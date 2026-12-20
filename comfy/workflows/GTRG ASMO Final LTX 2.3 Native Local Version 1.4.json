@@ -1,8 +1,8 @@
 {
   "id": "6fb52feb-e49c-4e92-b256-c103e2b437fd",
-  "revision": 0,
-  "last_node_id": 2,
-  "last_link_id": 1,
+  "revision": 1,
+  "last_node_id": 6,
+  "last_link_id": 6,
   "nodes": [
     {
       "id": 1,
@@ -71,7 +71,9 @@
           "name": "inputs",
           "type": "AAO_CONFIG",
           "links": [
-            1
+            1,
+            4,
+            6
           ]
         }
       ],
@@ -95,10 +97,46 @@
       }
     },
     {
+      "id": 3,
+      "type": "GTRGDependencyGate",
+      "title": "GTRG | Readiness before render",
+      "pos": [
+        620,
+        80
+      ],
+      "size": [
+        370,
+        220
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "inputs",
+          "type": "AAO_CONFIG",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "inputs",
+          "type": "AAO_CONFIG",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "GTRGDependencyGate"
+      },
+      "widgets_values": []
+    },
+    {
       "id": 2,
       "type": "AAOContinuous",
       "pos": [
-        670,
+        1040,
         80
       ],
       "size": [
@@ -106,14 +144,14 @@
         250
       ],
       "flags": {},
-      "order": 1,
+      "order": 2,
       "mode": 0,
       "title": "ASMO continuous generation",
       "inputs": [
         {
           "name": "inputs",
           "type": "AAO_CONFIG",
-          "link": 1
+          "link": 2
         },
         {
           "name": "model",
@@ -168,7 +206,9 @@
         {
           "name": "STRING",
           "type": "STRING",
-          "links": []
+          "links": [
+            3
+          ]
         }
       ],
       "properties": {
@@ -182,6 +222,208 @@
         1,
         "phase4-preview"
       ]
+    },
+    {
+      "id": 4,
+      "type": "GTRGRunStatus",
+      "title": "GTRG | Live run status",
+      "pos": [
+        1510,
+        80
+      ],
+      "size": [
+        380,
+        300
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "run_name",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "run_name"
+          }
+        },
+        {
+          "name": "status_path",
+          "type": "STRING",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "run",
+          "type": "GTRG_RUN",
+          "links": [
+            5
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "GTRGRunStatus"
+      },
+      "widgets_values": [
+        ""
+      ]
+    },
+    {
+      "id": 5,
+      "type": "ASMOBodyMotionObserver",
+      "title": "ASMO | Body motion observer (opt-in)",
+      "pos": [
+        1510,
+        460
+      ],
+      "size": [
+        460,
+        420
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "inputs",
+          "type": "AAO_CONFIG",
+          "link": 4
+        },
+        {
+          "name": "enabled",
+          "type": "BOOLEAN",
+          "link": null,
+          "widget": {
+            "name": "enabled"
+          }
+        },
+        {
+          "name": "project_python",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "project_python"
+          }
+        },
+        {
+          "name": "pose_model",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "pose_model"
+          }
+        },
+        {
+          "name": "video_path",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "video_path"
+          }
+        },
+        {
+          "name": "cues_path",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "cues_path"
+          }
+        },
+        {
+          "name": "run",
+          "type": "GTRG_RUN",
+          "link": 5
+        }
+      ],
+      "outputs": [
+        {
+          "name": "report",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ASMOBodyMotionObserver"
+      },
+      "widgets_values": [
+        false,
+        "",
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "id": 6,
+      "type": "ASMOCumulativeEvaluator",
+      "title": "ASMO | Cumulative evidence (opt-in)",
+      "pos": [
+        620,
+        460
+      ],
+      "size": [
+        440,
+        350
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "inputs",
+          "type": "AAO_CONFIG",
+          "link": 6
+        },
+        {
+          "name": "enabled",
+          "type": "BOOLEAN",
+          "link": null,
+          "widget": {
+            "name": "enabled"
+          }
+        },
+        {
+          "name": "project_python",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "project_python"
+          }
+        },
+        {
+          "name": "manifest",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "manifest"
+          }
+        },
+        {
+          "name": "observations",
+          "type": "STRING",
+          "link": null,
+          "widget": {
+            "name": "observations"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "report",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ASMOCumulativeEvaluator"
+      },
+      "widgets_values": [
+        false,
+        "",
+        "",
+        ""
+      ]
     }
   ],
   "links": [
@@ -189,7 +431,47 @@
       1,
       1,
       0,
+      3,
+      0,
+      "AAO_CONFIG"
+    ],
+    [
       2,
+      3,
+      0,
+      2,
+      0,
+      "AAO_CONFIG"
+    ],
+    [
+      3,
+      2,
+      0,
+      4,
+      1,
+      "STRING"
+    ],
+    [
+      4,
+      1,
+      0,
+      5,
+      0,
+      "AAO_CONFIG"
+    ],
+    [
+      5,
+      4,
+      0,
+      5,
+      6,
+      "GTRG_RUN"
+    ],
+    [
+      6,
+      1,
+      0,
+      6,
       0,
       "AAO_CONFIG"
     ]
