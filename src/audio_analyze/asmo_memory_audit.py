@@ -1,0 +1,312 @@
+"""Read-only ASMO historical learning audit; never initializes or repairs state."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import hashlib
+import json
+import math
+from pathlib import Path
+
+try:
+    from .ltx_strategy_scorer import STRATEGY_REQUIREMENTS, verified_strategy
+    from .ltx_policy_store import TRUSTED_SCORE_SOURCES, _score_source, _valid_numeric_score
+except ImportError:
+    from ltx_strategy_scorer import STRATEGY_REQUIREMENTS, verified_strategy
+    from ltx_policy_store import TRUSTED_SCORE_SOURCES, _score_source, _valid_numeric_score
+
+
+DEFAULT_STATE = Path("outputs/ltx_video_run/_state")
+WEIGHT_RULES = {
+    "movement_skills.json": {
+        "downbeat_locked_motion": ("simple_downbeat_locked_choreo", "movement_simplicity"),
+        "simple_repeating_phrase": (),
+    },
+    "camera_skills.json": {
+        "single_controlled_camera_move": ("camera_follows_motion", "single_camera_move"),
+        "camera_follows_motion": (),
+    },
+}
+
+
+class Snapshot:
+    """Read exact files, collect provenance and detect changes during the audit."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.files = {}
+
+    def read(self, relative, *, lines=False):
+        path = self.root / relative
+        try:
+            raw = path.read_bytes()
+        except FileNotFoundError:
+            self.files[relative] = {"status": "missing"}
+            return [] if lines else None
+        except OSError as exc:
+            self.files[relative] = {"status": "unreadable", "error_type": type(exc).__name__}
+            return [] if lines else None
+        receipt = {"status": "read", "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+        self.files[relative] = receipt
+        try:
+            data = raw.decode("utf-8-sig")
+        except UnicodeError:
+            receipt["status"] = "malformed"
+            return [] if lines else None
+        if not lines:
+            try:
+                value = json.loads(data)
+                if not isinstance(value, dict):
+                    raise ValueError("expected object")
+                return value
+            except ValueError:
+                receipt["status"] = "malformed"
+                return None
+        rows, invalid = [], []
+        for index, line in enumerate(data.splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError("expected object")
+                rows.append(row)
+            except ValueError:
+                invalid.append(index)
+        receipt["rows"] = len(rows)
+        receipt["invalid_lines"] = invalid
+        if invalid:
+            receipt["status"] = "partial"
+        return rows
+
+    def stability(self):
+        changed = []
+        for name, receipt in self.files.items():
+            if "sha256" not in receipt:
+                if receipt["status"] == "missing" and (self.root / name).exists():
+                    changed.append(name)
+                continue
+            try:
+                current = hashlib.sha256((self.root / name).read_bytes()).hexdigest()
+            except OSError:
+                current = None
+            if current != receipt["sha256"]:
+                changed.append(name)
+        return changed
+
+
+def valid_score(value):
+    try:
+        return _valid_numeric_score(value)
+    except OverflowError:
+        return None
+
+
+def strategy_category(row):
+    name = row.get("name")
+    if not isinstance(name, str) or name not in STRATEGY_REQUIREMENTS:
+        return "invalid_or_unknown_strategy"
+    if valid_score(row.get("score")) is None:
+        return "invalid_or_unscored"
+    if verified_strategy(row):
+        return "evidence_tagged"
+    return "unproven_legacy_or_incomplete"
+
+
+def trusted_score(row, metric):
+    # Historical rows have no provenance; numbers alone do not establish evidence.
+    evidence = row.get("score_evidence")
+    if not isinstance(evidence, dict):
+        return None
+    scores = row.get("scores")
+    if not isinstance(scores, dict):
+        return None
+    if _score_source(row, metric) not in TRUSTED_SCORE_SOURCES:
+        return None
+    return valid_score(scores.get(metric))
+
+
+def pattern_category(row, winning):
+    if row.get("type") == "strategy":
+        category = strategy_category(row)
+        if category == "evidence_tagged":
+            score = row["score"]
+            if (winning and score < .78) or (not winning and score > .50):
+                return "inconsistent_threshold"
+        return category
+    if winning and row.get("type") == "scene":
+        required = {"visual_quality": .80, "motion_intent_match": .75, "camera_intent_match": .75}
+        if all((score := trusted_score(row, metric)) is not None and score >= threshold
+               for metric, threshold in required.items()):
+            return "evidence_tagged"
+    if not winning and row.get("type") == "scene_issue":
+        issues = {"weak_beat_sync": ("beat_sync", .72), "motion_intent_mismatch": ("motion_intent_match", .70),
+                  "camera_intent_mismatch": ("camera_intent_match", .70), "prompt_obedience_low": ("prompt_obedience", .65)}
+        issue = row.get("issue")
+        rule = issues.get(issue) if isinstance(issue, str) else None
+        if rule:
+            score = trusted_score(row, rule[0])
+            if score is not None and score < rule[1]:
+                return "evidence_tagged"
+    return "unproven_or_requires_source_review"
+
+
+def replay(rows, names, *, evidence_only):
+    value = 1.0
+    count = 0
+    for row in rows:
+        category = strategy_category(row)
+        if row.get("name") not in names or category not in ("evidence_tagged", "unproven_legacy_or_incomplete"):
+            continue
+        if evidence_only and category != "evidence_tagged":
+            continue
+        value = round(max(.1, min(5.0, value + (.12 if row["score"] >= .7 else -.08))), 4)
+        count += 1
+    return value, count
+
+
+def weight_value(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and .1 <= value <= 5 and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def audit_state(root):
+    snapshot = Snapshot(root)
+    ledger_name = "memory/strategy_scores.jsonl"
+    ledger = snapshot.read(ledger_name, lines=True)
+    strategy_counts = Counter(strategy_category(row) for row in ledger)
+    ledger_complete = snapshot.files[ledger_name]["status"] == "read" and not (
+        strategy_counts["invalid_or_unknown_strategy"] or strategy_counts["invalid_or_unscored"])
+    weights = []
+    for file, rules in WEIGHT_RULES.items():
+        payload = snapshot.read("memory/" + file)
+        skills = (payload or {}).get("skills")
+        if not isinstance(skills, dict):
+            skills = {}
+        for name, strategies in rules.items():
+            raw = skills.get(name)
+            current = weight_value(raw.get("weight")) if isinstance(raw, dict) else None
+            all_weight, all_count = replay(ledger, strategies, evidence_only=False)
+            evidence_weight, evidence_count = replay(ledger, strategies, evidence_only=True)
+            matches = current is not None and ledger_complete and abs(current - all_weight) < .00005
+            weights.append({
+                "file": file, "skill": name, "current_weight": current,
+                "all_ledger_replay_from_default": all_weight if ledger_complete else None,
+                "evidence_tagged_replay_from_default": evidence_weight if ledger_complete else None,
+                "eligible_ledger_updates": all_count, "evidence_tagged_updates": evidence_count,
+                "unproven_updates": all_count - evidence_count,
+                "matches_all_ledger_replay": matches if current is not None and ledger_complete else None,
+                "assessment": ("missing_or_invalid_weight" if current is None else
+                               "ledger_incomplete" if not ledger_complete else
+                               "unexplained_weight_or_prior_baseline" if not matches else
+                               "historical_unproven_updates" if all_count > evidence_count else
+                               "consistent_with_available_ledger"),
+            })
+
+    pattern_counts = {}
+    for file, winning in (("winning_patterns.jsonl", True), ("failure_patterns.jsonl", False)):
+        rows = snapshot.read("memory/" + file, lines=True)
+        pattern_counts[file] = dict(Counter(pattern_category(row, winning) for row in rows))
+
+    negative = snapshot.read("memory/asmo_negative_prompt_memory.json")
+    negative_rows = snapshot.read("memory/negative_prompt_ledger.jsonl", lines=True)
+    # This legacy ledger lacks score provenance and records per-scene terms, not
+    # a unique per-session global update. Do not reconstruct exact term counts.
+    term_counts = (negative or {}).get("term_counts")
+    policy = snapshot.read("policy/asmo_policy.json")
+    policy_strategies = (policy or {}).get("strategies")
+    policy_weights = {}
+    if isinstance(policy_strategies, dict):
+        for name, info in policy_strategies.items():
+            if isinstance(info, dict):
+                policy_weights[name] = weight_value(info.get("weight"))
+    last = (policy or {}).get("last_feedback_evidence")
+    review_coverage = {}
+    for session in ("active", "previous"):
+        feedback = snapshot.read(session + "/feedback/feedback_packet.json")
+        reviews = snapshot.read(session + "/review/human_scorecard.json")
+        scenes = (feedback or {}).get("scene_feedback")
+        scenes = scenes if isinstance(scenes, list) else []
+        metrics = ("beat_sync", "motion_intent_match", "camera_intent_match", "visual_quality", "prompt_obedience")
+        review_coverage[session] = {
+            "human_scorecard_entries": len(reviews) if reviews is not None else None,
+            "feedback_scenes": len(scenes) if feedback is not None else None,
+            "scenes_with_trusted_metric": sum(
+                isinstance(row, dict) and any(trusted_score(row, metric) is not None for metric in metrics)
+                for row in scenes),
+        }
+    summaries = snapshot.read("summaries/run_summaries.jsonl", lines=True)
+    changed = snapshot.stability()
+    memory_sources = [name for name in snapshot.files if name.startswith(("memory/", "policy/"))]
+    state_present = any(snapshot.files[name]["status"] != "missing" for name in memory_sources)
+    return {
+        "state_root": str(Path(root)),
+        "status": "changed_during_audit" if changed else "audited" if state_present else "no_memory_found",
+        "changed_files": changed,
+        "strategy_ledger_complete_for_replay": ledger_complete,
+        "strategy_ledger_counts": dict(strategy_counts),
+        "skill_weights": weights,
+        "pattern_counts": pattern_counts,
+        "negative_memory": {
+            "learned_term_count": len(term_counts) if isinstance(term_counts, dict) else None,
+            "ledger_rows": len(negative_rows),
+            "rows_without_score_provenance": sum(not row.get("score_evidence") for row in negative_rows),
+            "assessment": "historical_term_provenance_not_reconstructible_from_ledger_alone",
+        },
+        "policy": {
+            "strategy_weights": policy_weights,
+            "last_feedback_evidence_present": isinstance(last, dict),
+            "historical_weight_provenance": "not_established",
+        },
+        "review_coverage": review_coverage,
+        "retained_run_summaries": len(summaries),
+        "files": snapshot.files,
+        "limitations": [
+            "Evidence-tagged means the recorded metadata passes the current schema, not independent video verification.",
+            "Legacy rows may be valid or unsupported; absent provenance cannot establish either.",
+            "Replay from the default weight is a diagnostic counterfactual, not a recovery prescription; missing history, migration, repeated updates and previous baselines can change the result.",
+            "No raw review is linked to legacy strategy rows by durable session identity; active/previous reviews cannot safely validate old rows by scene number.",
+            "No weights, policies, ledgers or media were changed or initialized.",
+        ],
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state-root", type=Path, action="append",
+                        help="Exact ASMO state root, repeat for old checkouts or local learning folders.")
+    parser.add_argument("--comfy-output", type=Path,
+                        help="Optional exact ComfyUI output directory; inspect ASMO_1_4/*/learning.")
+    parser.add_argument("--report", type=Path,
+                        help="Write a new UTF-8 JSON report outside all audited roots; never overwrite.")
+    args = parser.parse_args(argv)
+    roots = args.state_root or [DEFAULT_STATE]
+    discovery = None
+    if args.comfy_output is not None:
+        parent = args.comfy_output / "ASMO_1_4"
+        found = sorted(p for p in parent.glob("*/learning") if p.is_dir())
+        roots += found
+        discovery = {"output_root": str(args.comfy_output.resolve()),
+                     "phase4_directory_found": parent.is_dir(), "learning_roots_found": len(found)}
+    roots = list(dict.fromkeys(p.resolve() for p in roots))
+    destination = args.report.resolve() if args.report else None
+    if destination and any(destination == root or root in destination.parents for root in roots):
+        parser.error("Report must be outside all audited state roots")
+    report = {"report_version": 1, "mode": "read_only", "comfy_discovery": discovery,
+              "states": [audit_state(root) for root in roots]}
+    payload = json.dumps(report, indent=2, allow_nan=False) + "\n"
+    if destination:
+        try:
+            with destination.open("x", encoding="utf-8") as stream:
+                stream.write(payload)
+        except OSError as exc:
+            parser.error(f"Cannot create report: {exc}")
+        print(f"Read-only report saved to {destination}")
+    else:
+        print(payload, end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
