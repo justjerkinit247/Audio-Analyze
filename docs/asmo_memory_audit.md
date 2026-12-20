@@ -27,7 +27,7 @@ The report includes:
 - Current skill weights and a replay from the default weight using available
   ledger rows, contrasted against replay using only evidence-tagged rows.
 - Provenance classifications for strategy, winning and failure records.
-- Generation-motion memory (report version 2): recorded accept/retry/inconclusive
+- Generation-motion memory (report version 3): recorded accept/retry/inconclusive
   outcomes, current v2 acceptance-gate metadata versus legacy/incomplete
   metadata, exact pattern-to-event matches, mismatches, duplicate pattern
   records and missing event links.
@@ -36,6 +36,15 @@ The report includes:
 - Negative-prompt ledger coverage and policy weight inventory. Legacy negative
   rows can be compared with retry events by session and clip, but even a unique
   candidate is unverified: these old rows lack durable event IDs.
+- Version 3 additionally checks legacy issue labels against candidate retry
+  verdicts and term lists against the **current** issue-to-term mapping.
+  A historical mapping may have changed, so mismatches are not proof of error.
+  New generation-linked rows carry a durable source event ID and an exact
+  candidate snapshot in the corresponding generation and failure records.
+  The auditor detects missing links, duplicates and payload mismatches.
+  Even an exact link is marked efficacy-untested. A rejected clip does not
+  demonstrate that adding the suggested negative terms improves a later clip.
+  This release does not change prompt selection or rewrite existing memory.
 - Active/previous review coverage, file hashes, malformed records, and files
   changed during auditing. Phase 4 discovery reports whether the expected
   directory was found.
@@ -58,3 +67,17 @@ CPU regression tests:
 ```powershell
 py -m unittest discover -s tests -p test_asmo_memory_audit.py
 ```
+
+### Research basis for prompt-memory validation
+
+- Ban et al., [Understanding the Impact of Negative Prompts](https://arxiv.org/abs/2406.02965)
+  (2024): diffusion negative prompts can interact with positive concepts;
+  image-model results do not certify efficacy for LTX video generation.
+- [MLflow Tracking](https://mlflow.org/docs/latest/tracking/): retain parameters,
+  version, metrics and artifacts for a reproducible run; the local ASMO event
+  link applies this principle without requiring an additional service.
+- [NIST design of experiments glossary](https://itl.nist.gov/div898/handbook/pri/section7/pri7.htm):
+  separate treatment effects from confounding variables. A future paired
+  negative-prompt experiment must hold the seed, model, input and other
+  render settings stable and evaluate both the targeted failure and other
+  quality dimensions before promoting a term. This is proposed, not yet tested.
