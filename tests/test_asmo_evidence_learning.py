@@ -134,6 +134,65 @@ class EvidenceLearningTests(unittest.TestCase):
         self.assertEqual(plan["strategy_scores_applied"], [])
         self.assertNotIn("Favor learned winning strategies", plan["results"][0]["prompt_text"])
 
+    def test_neutral_or_extreme_weights_and_issue_flags_do_not_mutate_prompt(self):
+        memory = {"movement_skills": {"skills": {"downbeat_locked_motion": {"weight": 5.0}}},
+                  "camera_skills": {"skills": {"camera_follows_motion": {"weight": 5.0}}},
+                  "prompt_rules": {"rules": {"prioritize_seed_fidelity_when_drift_detected": True}}}
+        scene = {"scene_id": 1, "detected_issues": ["weak_beat_sync", "seed_drift", "motion_overload"]}
+        prompt = "A still camera.\n\n" + "User wording. " * 450 + "[NEGATIVE_PROMPT]\ncustom negative"
+        original = {"results": [{"clip_index": 1, "prompt_text": prompt}]}
+        patched = patch_plan_with_memory(original, {"scene_feedback": [scene]}, {}, memory)
+        self.assertEqual(patched["results"][0]["prompt_text"], prompt)
+        self.assertEqual(patched["results"][0]["asmo_memory_bank_directive"], "")
+        self.assertFalse(patched["asmo_memory_bank_applied"])
+        self.assertEqual(original["results"][0]["prompt_text"], prompt)
+
+    def test_even_evidence_tagged_scores_are_candidates_not_promoted(self):
+        tagged = {"name": "simple_downbeat_locked_choreo", "score": 0.99, "status": "scored",
+                  "evidence_version": 1, "evidence_counts": {"beat_sync": 1, "motion_intent_match": 1},
+                  "type": "strategy"}
+        plan = patch_plan_with_memory({"results": [{"clip_index": 1, "prompt_text": "original"}]},
+                                      {}, {"ranked": [tagged]}, {"winning_patterns": [tagged]})
+        self.assertEqual(plan["strategy_scores_applied"], [])
+        self.assertEqual(plan["strategy_score_candidates"], [tagged])
+        self.assertEqual(plan["results"][0]["prompt_text"], "original")
+
+    def test_policy_and_raw_global_adjustments_are_diagnostics_only(self):
+        from src.audio_analyze.asmo_engine.feedback_adapter import apply_feedback_to_plan, patch_prompt
+        policy = {"learned_adjustments": {"downbeat_lock_boost": 1.0, "motion_intensity_delta": 0.2}}
+        scene = {"scene_id": 1, "recommended_adjustments": {"simplify_motion_plan": True},
+                 "detected_issues": ["winning_pattern_candidate"]}
+        packet = {"session_id": "session", "global_adjustments": {"increase_downbeat_locking": True},
+                  "scene_feedback": [scene]}
+        plan = {"results": [{"clip_index": 1, "prompt_text": "Do not move.\n[NEGATIVE_PROMPT]\nmovement"}]}
+        self.assertEqual(patch_prompt(plan["results"][0]["prompt_text"], scene,
+                                     packet["global_adjustments"], policy), plan["results"][0]["prompt_text"])
+        out = apply_feedback_to_plan(plan, packet, policy)
+        self.assertEqual(out["results"][0]["prompt_text"], plan["results"][0]["prompt_text"])
+        self.assertFalse(out["asmo_feedback_applied"])
+        self.assertEqual(out["results"][0]["asmo_feedback_adjustments"], {})
+        self.assertEqual(out["results"][0]["asmo_feedback_candidate_adjustments"], scene["recommended_adjustments"])
+        self.assertEqual(out, apply_feedback_to_plan(out, packet, policy))
+
+    def test_both_paths_reject_legacy_augmented_plans(self):
+        from src.audio_analyze.asmo_engine.feedback_adapter import apply_feedback_to_plan
+        from src.audio_analyze.ltx_next_scene_planner import build_next_plan
+        for plan in ({"asmo_memory_bank_applied": True, "results": [{"prompt_text": "original"}]},
+                     {"results": [{"prompt_text": "ASMO feedback update: move"}]},
+                     {"results": [{"prompt_text": "original", "asmo_feedback_applied": True}]}):
+            with self.subTest(plan=plan):
+                with self.assertRaisesRegex(ValueError, "original unaugmented plan"):
+                    patch_plan_with_memory(plan, {}, {}, {})
+                with self.assertRaisesRegex(ValueError, "original unaugmented plan"):
+                    apply_feedback_to_plan(plan, {})
+                path = self.root / "base.json"
+                write(path, plan)
+                before = self.snapshot()
+                with self.assertRaisesRegex(ValueError, "original unaugmented plan"):
+                    build_next_plan(path, self.root, self.root / "output.json")
+                self.assertEqual(before, self.snapshot())
+                self.assertFalse((self.root / "output.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
