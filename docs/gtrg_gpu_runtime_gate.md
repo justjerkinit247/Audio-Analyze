@@ -27,6 +27,13 @@ The JSON and sibling log are write-once. Native crash, timeout, missing or
 failed receipt prevents preparation. No dependency installation or rollback
 is performed by the probe. Inspect the log/receipt before any repair.
 
+After the standalone probe passes, prefer the short model pilot before a
+full continuation run: `python scripts/gtrg_local_night_preflight.py --pilot`.
+This prepares a 2-second, 48-output-frame, 1-scene LTX 2.3 run with
+one attempt, using the same guarded submit command. It retains the independent
+three-scene synthetic regression check. The pilot does not prove real scene
+continuation or ASMO improvement.
+
 After repair, rerun the night preflight; previous CPU-only preparations
 are not valid for guarded submission. Use the exact guarded command printed
 by the new preflight, with explicit operator approval. The submitter verifies
