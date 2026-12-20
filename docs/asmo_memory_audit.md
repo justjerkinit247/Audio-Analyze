@@ -27,14 +27,24 @@ The report includes:
 - Current skill weights and a replay from the default weight using available
   ledger rows, contrasted against replay using only evidence-tagged rows.
 - Provenance classifications for strategy, winning and failure records.
-- Negative-prompt ledger coverage and policy weight inventory.
+- Generation-motion memory (report version 2): recorded accept/retry/inconclusive
+  outcomes, current v2 acceptance-gate metadata versus legacy/incomplete
+  metadata, exact pattern-to-event matches, mismatches, duplicate pattern
+  records and missing event links.
+- Recipe counters compared with a replay of available well-formed generation
+  events. This is a consistency check, not a correction or a performance score.
+- Negative-prompt ledger coverage and policy weight inventory. Legacy negative
+  rows can be compared with retry events by session and clip, but even a unique
+  candidate is unverified: these old rows lack durable event IDs.
 - Active/previous review coverage, file hashes, malformed records, and files
   changed during auditing. Phase 4 discovery reports whether the expected
   directory was found.
 - No video frames, raw prompts, lyrics, or negative-prompt terms.
 
 Evidence-tagged records satisfy the current metadata contract; this is not
-independent proof of visual quality. Legacy untagged records are **unproven**,
+independent proof of visual quality. Exact generation-event matches establish
+record consistency only; they do not establish independent media verification.
+The report does not export raw events, recipes, IDs, or negative terms. Legacy untagged records are **unproven**,
 not necessarily wrong. Replaying an incomplete history cannot reconstruct the
 true weights. Even a complete-looking ledger can omit prior baselines or
 contain repeated evaluations; old strategy rows lack durable review/session
