@@ -27,77 +27,56 @@ def scene_feedback_map(feedback_packet: dict) -> dict:
     }
 
 
+ADAPTATION_POLICY = "observations_only_until_controlled_efficacy_v1"
+
+
+def validate_adaptive_plan(plan: dict) -> None:
+    """Reject previously injected legacy text rather than treat it as authored."""
+    if (plan.get("asmo_memory_bank_applied") is True
+            or plan.get("asmo_feedback_applied") is True):
+        raise ValueError("Plan contains pre-gate ASMO strategy/feedback changes. "
+                         "Rebuild from the original unaugmented plan.")
+    for item in plan.get("results", []) or []:
+        prompt = str(item.get("prompt_text") or "")
+        if (item.get("asmo_feedback_applied") is True
+                or item.get("asmo_memory_bank_directive")
+                or any(marker in prompt for marker in ("ASMO Memory Bank update:", "ASMO feedback update:"))):
+            raise ValueError("Plan contains pre-gate ASMO strategy/feedback changes. "
+                             "Rebuild from the original unaugmented plan.")
+
+
 def policy_directive(policy: dict) -> str:
-    learned = policy.get("learned_adjustments", {}) if policy else {}
-    rules = []
-    if learned.get("downbeat_lock_boost", 0) > 0:
-        rules.append("Prioritize strict downbeat locking: visible motion accents and camera pulses must land on strong beat hits.")
-    if learned.get("prompt_compression_bias", 0) > 0:
-        rules.append("Use compact motion-first wording; remove decorative prompt bloat that competes with timing and camera instructions.")
-    if learned.get("motion_intensity_delta", 0) > 0:
-        rules.append("Increase readable performance movement intensity while keeping anatomy stable and believable.")
-    if learned.get("camera_motion_delta", 0) > 0:
-        rules.append("Make camera movement more intentional: one clear dolly, track, or pulse behavior, not multiple competing moves.")
-    return " ".join(rules)
+    """No historical adjustment is a promoted production intervention yet."""
+    return ""
 
 
 def patch_prompt(prompt: str, scene_feedback: dict | None, global_adjustments: dict, policy: dict) -> str:
-    prompt = prompt or ""
-    additions = []
-    pd = policy_directive(policy)
-    if pd:
-        additions.append(pd)
-    if global_adjustments.get("increase_downbeat_locking"):
-        additions.append("Timing correction: lock visible motion accents to the detected beat grid; no drifting after midpoint.")
-    if global_adjustments.get("prefer_shorter_motion_phrases"):
-        additions.append("Prompt discipline correction: fewer motion commands, stronger verbs, no competing movement ideas.")
-    if global_adjustments.get("reduce_conflicting_directives"):
-        additions.append("Conflict correction: remove instructions that cause pose drift, continuity breaks, chaotic camera, or extra subjects.")
-    if scene_feedback:
-        adj = scene_feedback.get("recommended_adjustments", {})
-        issues = scene_feedback.get("detected_issues", [])
-        if adj.get("simplify_motion_plan"):
-            additions.append("Scene correction: use one repeated readable performance movement phrase instead of several different moves.")
-        if adj.get("isolate_camera_directive"):
-            additions.append("Scene correction: camera follows the performer rhythm with one controlled cinematic move only.")
-        if adj.get("prompt_compression"):
-            additions.append("Scene correction: compress visual instructions and prioritize motion, timing, and camera obedience.")
-        if adj.get("increase_downbeat_locking"):
-            additions.append("Scene correction: downbeat hits must be visibly emphasized by performer motion and camera pulse.")
-        if "winning_pattern_candidate" in issues:
-            additions.append("Preserve the successful phrasing and visual rhythm from this scene; do not overcorrect.")
-    if not additions:
-        return prompt
-    feedback_block = " ASMO feedback update: " + " ".join(additions)
-    max_chars = 5000
-    combined = prompt.strip() + feedback_block
-    if len(combined) <= max_chars:
-        return combined
-    keep = max_chars - len(feedback_block) - 20
-    if keep < 1000:
-        return combined[:max_chars]
-    return prompt[:keep].rstrip() + feedback_block
+    """Preserve authored text; logging an observation is not an efficacy test."""
+    return prompt if prompt is not None else ""
 
 
 def apply_feedback_to_plan(plan: dict, feedback_packet: dict, policy: dict | None = None) -> dict:
+    validate_adaptive_plan(plan)
     policy = policy or {}
-    global_adjustments = feedback_packet.get("global_adjustments", {})
     sfm = scene_feedback_map(feedback_packet)
     new_plan = json.loads(json.dumps(plan))
-    new_plan.setdefault("asmo_feedback_applied", True)
+    new_plan["asmo_feedback_applied"] = False
+    new_plan["asmo_feedback_reviewed"] = True
+    new_plan["asmo_adaptation_policy"] = ADAPTATION_POLICY
     new_plan["asmo_feedback_source_session"] = feedback_packet.get("session_id")
-    new_plan["asmo_policy_snapshot"] = policy.get("learned_adjustments", {})
+    new_plan["asmo_policy_candidate_snapshot"] = policy.get("learned_adjustments", {})
     for item in new_plan.get("results", []):
         idx = item.get("clip_index")
         try:
             idx_int = int(idx)
-        except Exception:
+        except (TypeError, ValueError):
             idx_int = None
         original = item.get("prompt_text", "")
         item["base_prompt_before_feedback"] = original
-        item["prompt_text"] = patch_prompt(original, sfm.get(idx_int), global_adjustments, policy)
-        item["asmo_feedback_applied"] = True
-        item["asmo_feedback_adjustments"] = sfm.get(idx_int, {}).get("recommended_adjustments", {}) if idx_int else {}
+        item["prompt_text"] = patch_prompt(original, sfm.get(idx_int), {}, policy)
+        item["asmo_feedback_applied"] = False
+        item["asmo_feedback_adjustments"] = {}
+        item["asmo_feedback_candidate_adjustments"] = sfm.get(idx_int, {}).get("recommended_adjustments", {})
     return new_plan
 
 
