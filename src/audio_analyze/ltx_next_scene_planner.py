@@ -10,6 +10,7 @@ try:
         NEGATIVE_MARKER,
         apply_negative_memory_to_plan_data,
         update_negative_prompt_memory_from_feedback,
+        validate_negative_plan_input,
     )
 except ImportError:
     from ltx_strategy_scorer import verified_strategy
@@ -17,6 +18,7 @@ except ImportError:
         NEGATIVE_MARKER,
         apply_negative_memory_to_plan_data,
         update_negative_prompt_memory_from_feedback,
+        validate_negative_plan_input,
     )
 
 
@@ -152,6 +154,7 @@ def build_next_plan(plan_json: Path, state_root: Path, output: Path) -> dict:
     state_root = Path(state_root)
     plan = read_json(plan_json, default={}) or {}
     validate_plan_has_results(plan, plan_json)
+    validate_negative_plan_input(plan)
     feedback = read_json(state_root / "active" / "feedback" / "feedback_packet.json", default={}) or {}
     scores = read_json(state_root / "active" / "feedback" / "strategy_scores.json", default={}) or {}
     memory = load_memory(state_root)
