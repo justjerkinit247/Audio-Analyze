@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "SmooveRed workstation source archive 2026-12-20; recognition only, not an install source",
+  "files": {
+    "asmo_loop.py": "75bcc291a48258d666f63428b71bf769a357c066720fb3843a4772582760155d",
+    "nodes.py": "4b702a8fd9e2366201309a512b1c7e4bfdf21b25aa78501a0ae1974658d813a4",
+    "phase4/continuation.py": "5ec76a933d9e53e6f95a7698c9eb4b4e2805bbca51561ac5f4055c44f08d8977",
+    "phase4/motion.py": "cfc0738a323ad1cee1aaef4cf1c52e4f3e9c7b15bf3437119f15751da9bda0ec",
+    "phase4/native_recipe.json": "c0ca16fdacb4ba4816d0d8b480ea2d3e22042625120bfdd3a8aea1b4294f128a",
+    "phase4/operator_review.py": "2c577eadf7ade3b2a386294eb796180071c67a826ffe437ee6869c42f1cd11ad",
+    "phase4/production_modes.py": "2d268fe5e1254c91639860cf04df180882e03938a1f1abd9b764a45151cd28ab",
+    "phase4/review_routes.py": "313704276f8398403dd662463acb4ee01233b275cbfbf7e37bf1a76e4b9122a9",
+    "phase4/semantic_motion.py": "3f62ebcab9d1df79aaf33e999a75cabce681fb568fe148fb5bb583a15210d1cd",
+    "phase4/storage.py": "aad6ae6ed56d59620972e0b97b907a579c57853d50b1c2e77a81a9c859a4587c",
+    "phase4/timeline.py": "66825ac35a21ebc2134cce7bbef4ee6d26d30cd77435aa26d95b33cea46b93d7",
+    "pipeline_worker.py": "a0c312122f7c1871b967c40e632bdd9d8e1892a43361c0d7e0bab7b8616bdea7"
+  }
+}
