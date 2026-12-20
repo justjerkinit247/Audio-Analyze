@@ -44,17 +44,22 @@ def _install_package(comfy, source, dest, upgrade):
     with tempfile.TemporaryDirectory(dir=comfy) as tmp:
         stage = Path(tmp) / PACKAGE
         shutil.copytree(source, stage, ignore=shutil.ignore_patterns("__pycache__"))
-        if not dest.exists():
-            stage.rename(dest)
-        else:
+        backup = None
+        if dest.exists():
             backup = comfy / "user" / "gtrg_node_backups" / (PACKAGE + "-" + uuid.uuid4().hex)
             backup.parent.mkdir(parents=True, exist_ok=True)
             dest.rename(backup)
-            try:
-                stage.rename(dest)
-            except OSError:
+        try:
+            # Copy into final parent rather than moving a restricted temporary
+            # directory. On Windows, new files inherit custom_nodes permissions.
+            shutil.copytree(stage, dest)
+        except OSError:
+            if dest.exists():
+                shutil.rmtree(dest)
+            if backup is not None:
                 backup.rename(dest)
-                raise
+            raise
+        if backup is not None:
             print(f"Preserved prior diagnostics: {backup}")
 
 
