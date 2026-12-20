@@ -141,13 +141,16 @@ def install(portable, workflow_name=TARGET, *, apply=False, root=ROOT):
         try:
             if not same:
                 if dest.exists(): dest.rename(previous); moved=True
-                stage.rename(dest); replaced=True
+                # A same-volume rename can retain the staging directory ACL.
+                # Create the package under custom_nodes so it inherits that ACL.
+                replaced=True
+                shutil.copytree(stage,dest)
             atomic_write(adapter,updated); adapter_written=True
             atomic_write(workflow,converted); workflow_written=True
         except BaseException:
             if adapter_written: atomic_write(adapter,original)
             if workflow_written: atomic_write(workflow,old)
-            if replaced: shutil.rmtree(dest)
+            if replaced and dest.exists(): shutil.rmtree(dest)
             if moved: previous.rename(dest)
             raise
     print("Installed and backed up the existing workflow in place.")
