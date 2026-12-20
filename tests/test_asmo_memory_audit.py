@@ -1,6 +1,7 @@
 """Offline audit tests: distinguish missing evidence and preserve all source files."""
 import contextlib
 import io
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -95,6 +96,87 @@ class MemoryAuditTests(unittest.TestCase):
                          {"unproven_legacy_or_incomplete": 1, "evidence_tagged": 1})
         self.assertEqual(report["negative_memory"]["rows_without_score_provenance"], 1)
         self.assertNotIn("private term", json.dumps(report))
+
+    def generation_event(self, event_id, decision, **changes):
+        verdict = {"decision": decision, "quality_gate_version": 2,
+                   "quality_passed": True, "beat_screen_version": 1,
+                   "beat_screen_passed": True, "reasons": ["motion"]}
+        return {"event_id": event_id, "run_id": "private-run", "clip_index": 1,
+                "decision": decision, "verdict": verdict, "metrics": {"private-metric": 1},
+                "provenance": "measured_subject_motion_with_gemma_review",
+                "recipe": {"private-prompt": "do not export"}, **changes}
+
+    def test_generation_event_matches_and_recipe_replay(self):
+        win = self.generation_event("quality-v2:beat-v1:win", "accept")
+        fail = self.generation_event("quality-v2:beat-v1:fail", "retry")
+        key = hashlib.sha256(json.dumps(win["recipe"], sort_keys=True).encode()).hexdigest()[:16]
+        write(self.root / "memory/generation_motion_learning.json",
+              {"version": 1, "events": {r["event_id"]: r for r in (win, fail)},
+               "recipes": {key: {"recipe": win["recipe"], "accepted": 1, "rejected": 1}}})
+        ledger(self.root / "memory/winning_patterns.jsonl", [win, win])
+        ledger(self.root / "memory/failure_patterns.jsonl", [fail])
+        ledger(self.root / "memory/negative_prompt_ledger.jsonl",
+               [{"session_id": "private-run", "scene_id": 1, "terms": ["secret"]}])
+        before = self.snapshot()
+        report = audit_state(self.root)
+        gen = report["generation_motion_learning"]
+        self.assertEqual(gen["event_counts"], {"accept_v2_gate_metadata": 1, "retry_with_recorded_reasons": 1})
+        self.assertEqual(gen["pattern_event_links"]["winning_patterns.jsonl"],
+                         {"exact_event_match": 1, "duplicate_exact_event_record": 1})
+        self.assertEqual(gen["recipe_summary_counts"], {"matches_available_events": 1, "missing_summary": 0})
+        self.assertEqual(gen["negative_ledger_retry_candidates"], {"one_retry_candidate_unverified": 1})
+        self.assertEqual(gen["terminal_events_without_exact_pattern_match"], 0)
+        self.assertIn("sha256", report["files"]["memory/generation_motion_learning.json"])
+        for private in ("private-run", "private-metric", "private-prompt", "do not export", "secret"):
+            self.assertNotIn(private, json.dumps(report))
+        self.assertEqual(before, self.snapshot())
+
+    def test_generation_conflicting_or_ambiguous_records(self):
+        first = self.generation_event("legacy-1", "retry")
+        second = self.generation_event("legacy-2", "retry")
+        accept = self.generation_event("legacy-3", "accept")
+        key = hashlib.sha256(json.dumps(first["recipe"], sort_keys=True).encode()).hexdigest()[:16]
+        write(self.root / "memory/generation_motion_learning.json",
+              {"version": 1, "events": {"legacy-1": first, "legacy-2": second, "legacy-3": accept,
+                                       "wrong-key": first, "broken": []},
+               "recipes": {key: {"recipe": first["recipe"], "accepted": 0, "rejected": 1}}})
+        ledger(self.root / "memory/failure_patterns.jsonl",
+               [{**first, "recipe": {}}, {"event_id": "not-found"}, accept, {}])
+        ledger(self.root / "memory/negative_prompt_ledger.jsonl",
+               [{"session_id": "private-run", "scene_id": 1},
+                {"session_id": "private-run", "scene_id": 2}, {"session_id": []}])
+        gen = audit_state(self.root)["generation_motion_learning"]
+        self.assertEqual(gen["event_counts"]["invalid_or_unsupported_event"], 2)
+        self.assertEqual(gen["event_counts"]["accept_legacy_or_gate_incomplete"], 1)
+        self.assertEqual(gen["pattern_event_links"]["failure_patterns.jsonl"],
+                         {"event_payload_or_decision_mismatch": 2, "event_missing_or_invalid": 1, "no_event_id": 1})
+        self.assertEqual(gen["negative_ledger_retry_candidates"],
+                         {"ambiguous_retry_candidates": 1, "no_retry_candidate": 2})
+        self.assertEqual(gen["terminal_events_without_exact_pattern_match"], 3)
+        self.assertEqual(gen["recipe_summary_counts"]["event_count_or_recipe_mismatch"], 1)
+
+    def test_generation_missing_or_malformed_memory(self):
+        p = self.root / "memory/generation_motion_learning.json"
+        report = audit_state(self.root)
+        self.assertEqual(report["files"]["memory/generation_motion_learning.json"]["status"], "missing")
+        self.assertFalse(report["generation_motion_learning"]["schema_v1_recognized"])
+        p.parent.mkdir(parents=True)
+        p.write_text("{broken", encoding="utf-8")
+        report = audit_state(self.root)
+        self.assertEqual(report["files"]["memory/generation_motion_learning.json"]["status"], "malformed")
+        self.assertFalse(report["generation_motion_learning"]["schema_v1_recognized"])
+
+    def test_narrative_gate_and_no_recipe_summary(self):
+        row = self.generation_event("quality-v2:narrative-v1:one", "accept",
+                  verdict={"decision": "accept", "quality_gate_version": 2, "quality_passed": True,
+                           "review_policy": "narrative_frame_evidence_v1", "narrative_timing_version": 1,
+                           "narrative_timing_passed": True, "narrative_review": {"decision": "pass"}})
+        write(self.root / "memory/generation_motion_learning.json",
+              {"version": 1, "events": {row["event_id"]: row}, "recipes": {}})
+        gen = audit_state(self.root)["generation_motion_learning"]
+        self.assertEqual(gen["event_counts"], {"accept_v2_gate_metadata": 1})
+        self.assertEqual(gen["recipe_summary_counts"], {"missing_summary": 1})
+        self.assertEqual(gen["terminal_events_without_exact_pattern_match"], 1)
 
     def test_report_refuses_overwrite_and_inside_state(self):
         dest = Path(self.temp.name) / "report.json"
