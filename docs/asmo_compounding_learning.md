@@ -31,7 +31,7 @@ No persistent learning was promoted in that canary.
 
 ## Highest-priority missing capability: semantic motion measurement
 
-Build an offline observer before widening the render loop. For a fixed-camera,
+The first [offline observer pilot](asmo_body_motion_observer.md) now exists with synthetic/mocked validation. Real-clip measurement and calibration remain open; the research direction below defines the next acceptance work. Build and validate an offline observer before widening the render loop. For a fixed-camera,
 full-body, single-subject dance pilot, decode frames with original PTS and source
 audio alignment; retain pose/track confidence and visibility; measure
 pelvis-centered body motion, hip displacement/rotation proxies, knee flexion,
