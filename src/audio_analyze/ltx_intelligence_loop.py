@@ -3,24 +3,27 @@ from __future__ import annotations
 from pathlib import Path
 import argparse
 import json
+import hashlib
 
 try:
-    from .audio_analysis_upgrade import analyze_beat_grid, score_scene_boundaries
+    from .ltx_run_state import get_active_manifest
+    from .asmo_negative_prompt_memory import update_negative_prompt_memory_from_feedback
     from .ltx_feature_extractor import extract_from_state, write_features_jsonl
     from .ltx_feedback_analyzer import build_feedback_packet
     from .ltx_policy_store import update_policy_from_feedback
     from .ltx_visual_critic import build_visual_critic_report
     from .ltx_strategy_scorer import score_strategies
-    from .asmo_memory_bank import init_memory_bank, update_memory_from_active_state
+    from .asmo_memory_bank import update_memory_from_active_state
     from .ltx_next_scene_planner import build_next_plan, validate_adaptive_plan, validate_negative_plan_input
 except ImportError:
-    from audio_analysis_upgrade import analyze_beat_grid, score_scene_boundaries
+    from ltx_run_state import get_active_manifest
+    from asmo_negative_prompt_memory import update_negative_prompt_memory_from_feedback
     from ltx_feature_extractor import extract_from_state, write_features_jsonl
     from ltx_feedback_analyzer import build_feedback_packet
     from ltx_policy_store import update_policy_from_feedback
     from ltx_visual_critic import build_visual_critic_report
     from ltx_strategy_scorer import score_strategies
-    from asmo_memory_bank import init_memory_bank, update_memory_from_active_state
+    from asmo_memory_bank import update_memory_from_active_state
     from ltx_next_scene_planner import build_next_plan, validate_adaptive_plan, validate_negative_plan_input
 
 
@@ -99,6 +102,38 @@ def resolve_audio_path(audio: Path | None, plan: dict, audio_dir: Path = DEFAULT
     return None, meta
 
 
+def apply_observation_once(state_root: Path, stage: str, evidence: dict, action, *,
+                           record_result: bool = False) -> dict:
+    """Guard exact integrated-loop replays; interrupted writes require review."""
+    if not evidence.get("session_id"):
+        raise ValueError("Learning updates require an active session identity")
+    encoded = json.dumps(evidence, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=False, allow_nan=False).encode("utf-8")
+    fingerprint = hashlib.sha256(encoded).hexdigest()
+    path = Path(state_root) / "learning_receipts" / stage / (fingerprint + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    receipt = {"version": 1, "stage": stage, "evidence_sha256": fingerprint,
+               "session_id": evidence["session_id"], "status": "started"}
+    try:
+        with path.open("x", encoding="utf-8") as stream:
+            json.dump(receipt, stream, indent=2)
+    except FileExistsError:
+        previous = read_json(path)
+        if not isinstance(previous, dict) or previous.get("status") != "complete":
+            raise RuntimeError(f"Unresolved learning receipt; inspect before retry: {path}")
+        if any(previous.get(key) != receipt[key] for key in
+               ("version", "stage", "evidence_sha256", "session_id")):
+            raise RuntimeError(f"Invalid learning receipt: {path}")
+        return {**previous.get("result", {}), "status": "skipped_exact_replay", "receipt": str(path)}
+    # Do not remove a started receipt after errors: writes may have partially succeeded.
+    result = action()
+    if record_result:
+        receipt["result"] = result
+    receipt["status"] = "complete"
+    write_json(path, receipt)
+    return {**receipt.get("result", {}), "status": "complete", "receipt": str(path)}
+
+
 def run_intelligence_loop(
     plan_json: Path,
     state_root: Path,
@@ -139,6 +174,10 @@ def run_intelligence_loop(
     if require_audio and not resolved_audio:
         raise FileNotFoundError(f"No usable audio file found. Explicit audio={audio}; audio_dir={audio_dir}; plan_json={plan_json}")
     if resolved_audio:
+        if __package__:
+            from .audio_analysis_upgrade import analyze_beat_grid, score_scene_boundaries
+        else:
+            from audio_analysis_upgrade import analyze_beat_grid, score_scene_boundaries
         audio_report = analyze_beat_grid(resolved_audio)
         audio_report["scene_boundary_report"] = score_scene_boundaries(plan, audio_report)
         audio_out = state_root / "active" / "features" / "audio_analysis_upgrade.json"
@@ -152,18 +191,36 @@ def run_intelligence_loop(
     summary["steps"].append({"step": "feature_extraction", "output": str(features_out), "feature_count": len(features)})
     visual_report = build_visual_critic_report(state_root, external_critic_json=external_critic_json)
     summary["steps"].append({"step": "visual_critic", "scene_count": visual_report.get("scene_count")})
-    feedback_packet = build_feedback_packet(state_root)
+    if update_policy or update_memory:
+        get_active_manifest(state_root)
+    feedback_packet = build_feedback_packet(state_root, persist_policy_defaults=False)
+    # Exclude policy-dependent global rankings and generated timestamps from the replay identity.
+    observation = {"session_id": feedback_packet.get("session_id"),
+                   "scene_feedback": feedback_packet.get("scene_feedback", []),
+                   "result_file_hashes": {
+                       path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                       for path in sorted((state_root / "active" / "scene_returns").glob("scene_*_result.json"))
+                   }}
     summary["steps"].append({"step": "feedback_packet", "scene_count": feedback_packet.get("summary", {}).get("scene_count")})
     if update_policy:
-        policy = update_policy_from_feedback(state_root, feedback_packet)
-        summary["steps"].append({"step": "policy_update", "strategy_count": len(policy.get("strategies", {}))})
+        receipt = apply_observation_once(state_root, "policy", observation,
+                                         lambda: update_policy_from_feedback(state_root, feedback_packet))
+        summary["steps"].append({"step": "policy_update", **receipt})
     strategy_scores = score_strategies(state_root)
     summary["steps"].append({"step": "strategy_scoring", "top_strategy": strategy_scores.get("ranked", [{}])[0].get("name") if strategy_scores.get("ranked") else None})
-    init_memory_bank(state_root)
+    negative_summary = {"status": "skipped_updates_disabled"}
     if update_memory:
-        memory_summary = update_memory_from_active_state(state_root)
-        summary["steps"].append({"step": "memory_bank_update", "winning_patterns": memory_summary.get("winning_patterns"), "failure_patterns": memory_summary.get("failure_patterns")})
-    next_plan = build_next_plan(plan_json, state_root, output_plan)
+        memory_evidence = dict(observation, visual_report=visual_report)
+        receipt = apply_observation_once(state_root, "memory", memory_evidence,
+                                         lambda: update_memory_from_active_state(state_root))
+        summary["steps"].append({"step": "memory_bank_update", **receipt})
+        negative_summary = apply_observation_once(
+            state_root, "negative_memory", observation,
+            lambda: update_negative_prompt_memory_from_feedback(state_root, feedback_packet),
+            record_result=True)
+        summary["steps"].append({"step": "negative_memory_update", **negative_summary})
+    next_plan = build_next_plan(plan_json, state_root, output_plan,
+                                update_negative_memory=False, negative_summary=negative_summary)
     summary["steps"].append({"step": "next_plan", "output": str(output_plan), "scene_count": len(next_plan.get("results", []))})
     summary["status"] = "complete"
     loop_summary_path = state_root / "active" / "feedback" / "intelligence_loop_summary.json"
