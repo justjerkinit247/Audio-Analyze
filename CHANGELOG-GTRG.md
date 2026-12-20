@@ -3,6 +3,11 @@
 Gospel Twerk Reel Generator — independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.14.0-alpha.2 — 2026-12-20
+
+- New cloud canary and local CPU preflight preparations record both declared component versions, actual Git checkout identity/dirty status if available, requested model, preparation parameters and artifact/source hashes in a separate write-once sidecar.
+- No changes to existing run or checkpoint manifests, adapter, or the renderer. Actual execution provenance and full GPU validation remain separate. ASMO's runtime version is unchanged; research requirements were documented separately.
+
 ## 0.14.0-alpha.1 — 2026-12-20
 
 First formal independently tracked development baseline, not a public release.
