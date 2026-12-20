@@ -3,6 +3,10 @@
 Gospel Twerk Reel Generator — independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.14.0-alpha.6 — 2026-12-20
+
+- Add visible dependency readiness, live run status and opt-in CPU body motion / cumulative evidence nodes to the existing native editor graph. Retain renderer and API graph, default model/settings, and ASMO version. Install as a separate package without overwriting workstation workflows. Workstation registration and live rendering remain to be verified.
+
 ## 0.14.0-alpha.5 — 2026-12-20
 
 - Restore the existing Ollama startup/readiness helper omitted from the newer local night/pilot path. Preparation may start a saved local model service but does not pull or restart; guarded submission requires availability both before and after GPU check without mutating the service. Current default Gemma 3 4B unchanged; no new model selector or inference validation claimed.
