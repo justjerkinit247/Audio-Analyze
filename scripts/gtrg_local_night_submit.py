@@ -9,7 +9,7 @@ import urllib.request
 import uuid
 
 from gtrg_gpu_runtime import run_gpu_gate, VERSION
-from gtrg_local_night_preflight import ROOT, digest, identify_adapter, locate_portable
+from gtrg_local_night_preflight import ROOT, digest, identify_adapter, locate_portable, check_ollama, OLLAMA_MODEL
 from gtrg_run_provenance import adapter_fingerprints, checkout_identity
 
 BASE="http://127.0.0.1:8188"
@@ -46,6 +46,8 @@ def validate_prepared(prepared,portable):
     gpu_path=prepared/"gpu_runtime.json"
     if receipt.get("status")!="passed" or not receipt.get("gpu_runtime_sha256"):
         raise ValueError("Legacy or failed preflight; prepare again with the GPU runtime gate")
+    if receipt.get("ollama_readiness_model") != OLLAMA_MODEL:
+        raise ValueError("Preparation lacks the required Ollama readiness check; prepare again")
     if digest(graph_path)!=receipt.get("graph_sha256") or digest(gpu_path)!=receipt["gpu_runtime_sha256"]:
         raise ValueError("Prepared graph or GPU receipt changed")
     gpu=_read(gpu_path)
@@ -91,7 +93,7 @@ def _server_matches(stats,receipt):
         raise RuntimeError("Live ComfyUI device differs from probed CUDA device")
 
 
-def submit(prepared,portable,*,call=rpc,gate=run_gpu_gate,validate=validate_prepared):
+def submit(prepared,portable,*,call=rpc,gate=run_gpu_gate,validate=validate_prepared,ollama_check=check_ollama):
     prepared=Path(prepared).resolve()
     portable=Path(portable).resolve()
     attempt=prepared/"submit_attempt.json"
@@ -99,6 +101,7 @@ def submit(prepared,portable,*,call=rpc,gate=run_gpu_gate,validate=validate_prep
         raise RuntimeError("Submission already attempted; inspect ComfyUI queue/history before taking further action")
     graph,original=validate(prepared,portable)
     _queue_idle(call)
+    ollama_check()
     _server_matches(call("/system_stats"),original)
     fresh=gate(portable/"python_embeded/python.exe",portable/"ComfyUI",prepared/"submit_gpu_runtime.json")
     for key in ("torch_version","torch_cuda","python_version","device_name","capability","compiled_arches"):
@@ -110,6 +113,7 @@ def submit(prepared,portable,*,call=rpc,gate=run_gpu_gate,validate=validate_prep
         raise RuntimeError("Prepared graph changed during submit checks")
     _server_matches(call("/system_stats"),fresh)
     _queue_idle(call)
+    ollama_check()
     client_id=str(uuid.uuid4())
     # Exclusive marker before POST: an ambiguous timeout or crash must never
     # cause another submit automatically. Queue checks are not a server lock.
