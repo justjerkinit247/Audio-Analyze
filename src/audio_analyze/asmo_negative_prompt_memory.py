@@ -151,14 +151,15 @@ def default_memory() -> dict:
     }
 
 
-def load_negative_prompt_memory(state_root: Path) -> dict:
-    path = memory_path(state_root)
+def load_negative_prompt_memory(state_root: Path, *, persist_defaults: bool = True) -> dict:
+    path = Path(state_root) / "memory" / "asmo_negative_prompt_memory.json"
     existing = read_json(path, default=None)
     if existing:
         return existing
     memory = default_memory()
-    write_json(path, memory)
-    ledger_path(state_root).touch(exist_ok=True)
+    if persist_defaults:
+        write_json(path, memory)
+        ledger_path(state_root).touch(exist_ok=True)
     return memory
 
 
@@ -282,7 +283,7 @@ def ranked_memory_terms(memory: dict, limit: int = 12) -> list[str]:
 
 
 def terms_for_next_run(state_root: Path, scene_id: int | str | None = None, scene_hint: str = "", limit: int = 24) -> list[str]:
-    memory = load_negative_prompt_memory(state_root)
+    memory = load_negative_prompt_memory(state_root, persist_defaults=False)
     # A recorded rejection, even one with durable event provenance, only
     # proposes a candidate. No paired efficacy validation exists yet.
     # Keep the configured baseline and subject rules; never consume historical
