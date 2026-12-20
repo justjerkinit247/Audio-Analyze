@@ -4,6 +4,17 @@ Adaptive Semantic Motion Orchestration — independently versioned motion,
 semantic planning, evaluation and adaptive learning engine.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.6.0-alpha.3 — 2026-12-20
+
+- Adds [cumulative policy experiment](docs/asmo_cumulative_experiment.md):
+  offline fixed-panel evaluation of two or more successive revisions, byte-bound
+  policy/media snapshots, predecessor checks, retention versus prior high-water
+  scores and final holdout review.
+- Adds synthetic tests of cumulative gain, slow regression, missing evidence
+  and holdout veto; no production promotion, memory or renderer writes.
+- Real body-observer calibration and cumulative GPU evidence remain outstanding.
+  GTRG version unchanged.
+
 ## 0.6.0-alpha.2 — 2026-12-20
 
 - Adds standalone offline body-part motion observer with optional CPU
