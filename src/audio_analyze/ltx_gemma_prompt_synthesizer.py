@@ -57,11 +57,11 @@ WATER_GROUND_CONTACT_NEGATIVES = {
 
 VISUAL_DESCRIPTION_SYSTEM = """You are Gemma's visual-description stage for an LTX image-to-video prompt.
 
-Return ONLY the rich visual description that belongs inside the final [SEED_IMAGE_DESCRIPTION] section.
+Return ONLY the rich visual description as plain descriptive prose. Begin directly with the visible subject or scene.
 Do not return any section label, heading, bullet list, code fence, character count, note, introduction, conclusion, or request for feedback.
-Never output any of these reserved strings: [SUBJECT_LOCK], [SEED_IMAGE_DESCRIPTION], [AUDIO_TIMING], [TAP_SYNC], [MOTION_PROMPT], [NEGATIVE_PROMPT].
+Never output bracketed control labels or other prompt sections.
 
-Your response will be inserted into a Python-owned final LTX prompt envelope VERBATIM. Python will not rewrite, summarize, truncate, or otherwise alter your descriptive wording after you return it.
+Your response will be inserted into a Python-owned final LTX prompt envelope VERBATIM. Python will preserve your descriptive wording and reject invalid content.
 
 HARD CHARACTER LIMIT: {description_max_chars} Unicode characters total, including spaces and line breaks.
 TARGET: use as much of the available allowance as naturally useful, but never exceed {description_max_chars} characters.
@@ -453,14 +453,17 @@ def _visual_user_prompt(
     description_target_min: int,
     description_target_max: int,
     previous_length: int | None = None,
+    previous_had_marker: bool = False,
 ) -> str:
     correction = ""
     if attempt > 1:
         correction = (
             f"\nYour previous response was {previous_length} characters. "
-            f"Rewrite it so it is no more than {description_max_chars} characters. "
+            f"Return a complete description of no more than {description_max_chars} characters. "
             "Do not include any section label or reserved marker."
         )
+        if previous_had_marker:
+            correction += " Your previous response included a control label. Start directly with descriptive prose."
     return (
         "Create the final visual description from the complete native analysis below.\n"
         f"HARD MAXIMUM BEFORE YOU BEGIN: {description_max_chars} Unicode characters.\n"
@@ -516,6 +519,7 @@ def synthesize_final_ltx_prompt(
 
     attempts: list[dict[str, Any]] = []
     previous_length: int | None = None
+    previous_had_marker = False
     for attempt in range(1, max(1, int(max_attempts)) + 1):
         raw = local_client.chat_text(
             system,
@@ -526,9 +530,20 @@ def synthesize_final_ltx_prompt(
                 description_target_min=description_target_min,
                 description_target_max=description_target_max,
                 previous_length=previous_length,
+                previous_had_marker=previous_had_marker,
             ),
         )
         visual = _clean_response(raw)
+        # Gemma sometimes echoes this one section heading. Remove only a single
+        # leading visual heading (not internal markers or other control sections).
+        # All remaining text still goes through the normal strict validation.
+        heading = re.match(
+            re.escape(SEED_IMAGE_DESCRIPTION_MARKER) + r"(?=\s|:|$)\s*:?\s*",
+            visual,
+        )
+        removed_visual_heading = heading is not None
+        if heading:
+            visual = visual[heading.end():].strip()
         visual_problems: list[str] = []
         if not visual:
             visual_problems.append("Gemma returned an empty visual description")
@@ -548,12 +563,14 @@ def synthesize_final_ltx_prompt(
                 "attempt": attempt,
                 "response_mode": "bounded_visual_description",
                 "raw_char_count": len(str(raw or "")),
+                "removed_leading_visual_heading": removed_visual_heading,
                 "visual_description_char_count": len(visual),
                 "description_char_limit_given_before_generation": description_max_chars,
                 "problems": list(visual_problems),
             }
         )
         if visual_problems:
+            previous_had_marker = any(marker in visual for marker in REQUIRED_MARKERS)
             previous_length = len(visual)
             continue
 
@@ -583,7 +600,8 @@ def synthesize_final_ltx_prompt(
             "description_char_limit_given_before_generation": description_max_chars,
             "description_target_min_chars": description_target_min,
             "description_target_max_chars": description_target_max,
-            "description_modified_after_generation": False,
+            "description_modified_after_generation": removed_visual_heading,
+            "removed_leading_visual_heading": removed_visual_heading,
             "hard_limit_chars": int(max_chars),
             "target_min_chars": int(target_min),
             "target_max_chars": int(target_max),
