@@ -1,0 +1,33 @@
+# GTRG changelog
+
+Gospel Twerk Reel Generator — independently versioned application and production integration.
+See [version policy](docs/versioning.md) and [current versions](versions.json).
+
+## 0.14.0-alpha.1 — 2026-12-20
+
+First formal independently tracked development baseline, not a public release.
+The number 0.14 adopts the owner's proposed pre-1.0 convention; prior
+workflow names such as 1.4 were not formal product releases.
+
+### Included at baseline
+
+- Source audio/image selection, generation planning, ComfyUI orchestration,
+  local LTX 2.3 and cloud LTX 2.5 canary transport.
+- Native Phase 4 scene continuation, unique run names, checkpointing and
+  final assembly; recovered workstation compatibility and offline preflight.
+- Three-scene CPU clock, anchor, integrity and synthetic media export
+  contracts; the full unattended GPU run and its visual quality are unproven
+  by those contracts.
+- Cloud baseline/candidate generation and post-generation feedback with
+  persistent learning disabled.
+
+### Evidence and limits
+
+- Phase 4 merge: [347b637](https://github.com/justjerkinit247/Audio-Analyze/commit/347b637fb3aa72f6256ccc13db7f6fa5596fc8ce).
+- Cloud canary and preflight: [9822863](https://github.com/justjerkinit247/Audio-Analyze/commit/9822863bfed2f5a3c0fcb4625d6f29e96634a1b0).
+- Workstation recovery: [a3a124f](https://github.com/justjerkinit247/Audio-Analyze/commit/a3a124fd43aae73e8601490af21bd83fb0c90f6e).
+- Offline initialization: [18d8667](https://github.com/justjerkinit247/Audio-Analyze/commit/18d8667639df9fb437741e71a0fe92e45e66a19a).
+
+Next milestones: integrated workflow monitoring and previews, full adapter
+reconciliation, repeatable real multi-scene output, and validated LTX 2.5
+local continuation. These are not claimed as completed.

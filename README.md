@@ -1,5 +1,9 @@
 # Audio Analyze
 
+## Component versions
+
+GTRG and ASMO are independently versioned pre-1.0 development components. See [current versions](versions.json), the [versioning and release policy](docs/versioning.md), and the separate [GTRG](CHANGELOG-GTRG.md) and [ASMO](CHANGELOG-ASMO.md) changelogs. Existing workflow/checkpoint identifiers are not product release versions.
+
 Audio Analyze is a local-first hobby pipeline for audio analysis, prompt packaging, Runway scene generation support, LTX scene generation support, and short-form music video assembly.
 
 ## One-command LTX live run
