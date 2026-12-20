@@ -3,6 +3,10 @@
 Gospel Twerk Reel Generator — independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.14.0-alpha.5 — 2026-12-20
+
+- Restore the existing Ollama startup/readiness helper omitted from the newer local night/pilot path. Preparation may start a saved local model service but does not pull or restart; guarded submission requires availability both before and after GPU check without mutating the service. Current default Gemma 3 4B unchanged; no new model selector or inference validation claimed.
+
 ## 0.14.0-alpha.4 — 2026-12-20
 
 - Optional two-second, single-scene LTX 2.3 runtime pilot through the existing guarded preparation and submission path. The twelve-second default stays unchanged. CPU regression checks remain mandatory; real model stability and continuation are separate. ASMO unchanged.
