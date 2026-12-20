@@ -52,3 +52,7 @@ must verify real boundaries. Research: LTX [audio-to-video API](https://docs.ltx
 [pricing](https://docs.ltx.io/pricing), [idempotency](https://docs.ltx.io/idempotent-requests/),
 and [Rolling Forcing](https://arxiv.org/abs/2509.25161) on accumulated errors
 in long autoregressive video. No claim that GTRG implements Rolling Forcing.
+
+New preparations record independent declared component versions and source checkout
+identity in `preparation_provenance.json`. These are preparation receipts only;
+existing runs and continuation checkpoint manifests are unchanged.
