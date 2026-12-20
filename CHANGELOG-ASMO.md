@@ -4,6 +4,16 @@ Adaptive Semantic Motion Orchestration — independently versioned motion,
 semantic planning, evaluation and adaptive learning engine.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.6.0-alpha.2 — 2026-12-20
+
+- Adds standalone offline body-part motion observer with optional CPU
+  MediaPipe/PyAV video extraction, projected geometry, local prominence
+  events, confidence/coverage abstention and feature-specific timing screens.
+- Adds artifact/evaluator provenance and synthetic/mocked CPU tests.
+- Diagnostic only; not yet real-clip calibrated, no automatic learning or
+  production quality gate. GTRG runtime and version unchanged.
+  See [observer documentation](docs/asmo_body_motion_observer.md).
+
 ## 0.6.0-alpha.1 — 2026-12-20
 
 First formal independently tracked development baseline. The 0.6 marker
