@@ -5,12 +5,14 @@ import argparse
 import json
 
 try:
+    from .ltx_strategy_scorer import verified_strategy
     from .asmo_negative_prompt_memory import (
         NEGATIVE_MARKER,
         apply_negative_memory_to_plan_data,
         update_negative_prompt_memory_from_feedback,
     )
 except ImportError:
+    from ltx_strategy_scorer import verified_strategy
     from asmo_negative_prompt_memory import (
         NEGATIVE_MARKER,
         apply_negative_memory_to_plan_data,
@@ -120,7 +122,7 @@ def build_memory_directive(memory: dict, feedback_packet: dict, scene_id: int) -
         parts.append("Remove conflicting instructions that could cause pose drift, continuity breaks, extra subjects, or chaotic camera.")
     if "seed_drift" in issues or rules.get("prioritize_seed_fidelity_when_drift_detected", True):
         parts.append("Preserve the seed image composition, subject count, framing, wardrobe, and background as source of truth.")
-    winning = [p for p in memory.get("winning_patterns", []) if p.get("type") == "strategy"][-3:]
+    winning = [p for p in memory.get("winning_patterns", []) if p.get("type") == "strategy" and verified_strategy(p)][-3:]
     if winning:
         parts.append("Favor learned winning strategies: " + ", ".join(p.get("name", "") for p in winning if p.get("name")) + ".")
     return " ".join(part for part in parts if part).strip()
@@ -128,7 +130,7 @@ def build_memory_directive(memory: dict, feedback_packet: dict, scene_id: int) -
 
 def patch_plan_with_memory(plan: dict, feedback_packet: dict, strategy_scores: dict, memory: dict) -> dict:
     next_plan = json.loads(json.dumps(plan))
-    ranked = strategy_scores.get("ranked", []) if isinstance(strategy_scores, dict) else []
+    ranked = [row for row in strategy_scores.get("ranked", []) if verified_strategy(row)] if isinstance(strategy_scores, dict) else []
     next_plan["asmo_memory_bank_applied"] = True
     next_plan["strategy_scores_applied"] = ranked[:5]
     next_plan["next_scene_planner_version"] = "ltx-asmo-integrated-intelligence-v1"
@@ -174,3 +176,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

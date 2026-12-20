@@ -4,6 +4,13 @@ from pathlib import Path
 import argparse
 import json
 
+try:
+    from .ltx_strategy_scorer import verified_strategy
+    from .ltx_policy_store import TRUSTED_SCORE_SOURCES, _score_source, _valid_numeric_score
+except ImportError:
+    from ltx_strategy_scorer import verified_strategy
+    from ltx_policy_store import TRUSTED_SCORE_SOURCES, _score_source, _valid_numeric_score
+
 
 def read_json(path: Path, default=None):
     path = Path(path)
@@ -74,28 +81,59 @@ def update_memory_from_active_state(state_root: Path) -> dict:
     strategy_scores = read_json(state_root / "active" / "feedback" / "strategy_scores.json", default={}) or {}
     feedback = read_json(state_root / "active" / "feedback" / "feedback_packet.json", default={}) or {}
     for item in strategy_scores.get("ranked", []):
-        append_jsonl(root / "strategy_scores.jsonl", item)
-        score = float(item.get("score", 0.0))
-        name = item.get("name")
-        if not name:
+        if not verified_strategy(item):
             continue
+        append_jsonl(root / "strategy_scores.jsonl", item)
+        score = float(item["score"])
+        name = item["name"]
         if score >= 0.78:
-            append_jsonl(root / "winning_patterns.jsonl", {"type": "strategy", "name": name, "score": score, "reason": item.get("reason")})
+            append_jsonl(root / "winning_patterns.jsonl", {"type": "strategy", **item})
         elif score <= 0.50:
-            append_jsonl(root / "failure_patterns.jsonl", {"type": "strategy", "name": name, "score": score, "avoid_rule": item.get("reason")})
+            append_jsonl(root / "failure_patterns.jsonl", {"type": "strategy", **item, "avoid_rule": item.get("reason")})
         if name in {"simple_downbeat_locked_choreo", "movement_simplicity"}:
             update_skill_weight(root / "movement_skills.json", "downbeat_locked_motion", 0.12 if score >= 0.7 else -0.08)
         if name in {"camera_follows_motion", "single_camera_move"}:
             update_skill_weight(root / "camera_skills.json", "single_controlled_camera_move", 0.12 if score >= 0.7 else -0.08)
     for scene in feedback.get("scene_feedback", []):
         issues = scene.get("detected_issues", [])
-        scores = scene.get("scores", {})
+        scores = scene.get("scores", {}) or {}
         scene_id = scene.get("scene_id")
-        if "winning_pattern_candidate" in issues:
-            append_jsonl(root / "winning_patterns.jsonl", {"type": "scene", "scene_id": scene_id, "scores": scores})
+        evidence = scene.get("score_evidence") or {}
+
+        def trusted(metric, predicate):
+            value = _valid_numeric_score(scores.get(metric))
+            return (value is not None and _score_source(scene, metric) in TRUSTED_SCORE_SOURCES
+                    and predicate(value))
+
+        if ("winning_pattern_candidate" in issues
+                and trusted("visual_quality", lambda v: v >= 0.80)
+                and trusted("motion_intent_match", lambda v: v >= 0.75)
+                and trusted("camera_intent_match", lambda v: v >= 0.75)):
+            append_jsonl(root / "winning_patterns.jsonl", {
+                "type": "scene", "scene_id": scene_id, "scores": scores, "score_evidence": evidence,
+            })
+
+        # Prompt diagnostics are preflight findings, not observed generation failures.
+        # Keep them in feedback for the planner, without training outcome memory on them.
+        verified_issues = {
+            "weak_beat_sync": ("beat_sync", 0.72),
+            "motion_intent_mismatch": ("motion_intent_match", 0.70),
+            "camera_intent_mismatch": ("camera_intent_match", 0.70),
+            "prompt_obedience_low": ("prompt_obedience", 0.65),
+        }
         for issue in issues:
-            if issue != "winning_pattern_candidate":
-                append_jsonl(root / "failure_patterns.jsonl", {"type": "scene_issue", "scene_id": scene_id, "issue": issue, "scores": scores})
+            rule = verified_issues.get(issue)
+            if rule:
+                metric, threshold = rule
+                verified = trusted(metric, lambda v: v < threshold)
+            else:
+                verified = (issue == "generation_failed"
+                            and (scene.get("source_features") or {}).get("status") == "failed")
+            if verified:
+                append_jsonl(root / "failure_patterns.jsonl", {
+                    "type": "scene_issue", "scene_id": scene_id, "issue": issue,
+                    "scores": scores, "score_evidence": evidence,
+                })
     return summarize_memory_bank(state_root)
 
 
@@ -131,3 +169,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
