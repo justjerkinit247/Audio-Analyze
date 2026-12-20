@@ -35,3 +35,52 @@ Verify all four node types appear under GTRG/Diagnostics before running any GPU
 generation. Python contract tests are separate from actual workstation registration,
 browser polling and pose inference. References: [Comfy custom node properties](https://docs.comfy.org/custom-nodes/backend/server_overview),
 [frontend extension hooks](https://docs.comfy.org/custom-nodes/js/javascript_hooks).
+
+## Full-canvas restoration — draft, not approved to install
+
+The original **GTRG ASMO V4 1.4 Production Reel - Motion Gate Repair** has 36 nodes
+and 62 links (uploaded SHA-256
+`38643bac76127895a7207fa490c047da16930947cbcd682fb4f65441c87b32de`).
+The two additional recovery/integration files uploaded at 06:40 have exactly
+the same bytes, not new functionality. The restored canonical editor graph
+retains all 36 original node IDs and types, with 61 original links unchanged
+and the original source-to-controller link routed through readiness. It adds
+the four diagnostics and the existing, unconnected frontend telemetry widget
+from the saved telemetry graph (41 nodes, 67 links). Personal paths and stale
+result displays are removed from the repository template; local originals
+remain untouched. The default is one attempt and automatic unique run naming;
+the original automatic trajectory and manual track fallback are retained.
+
+The recovered workstation coordinator captures the controller's connected
+ancestor graph for each child scene. It rejects the new dependency gate as an
+unknown render-path node. `comfy/phase4/full-canvas-readiness-recovery.patch`
+is a **review-only** source correction: leave the outer operator graph intact,
+verify that the gate directly passes the same AAOInputs config used by the
+scene window, and normalize only the child capture copy. The original audited
+continuation source SHA-256 is
+`5ec76a933d9e53e6f95a7698c9eb4b4e2805bbca51561ac5f4055c44f08d8977`;
+the proposed in-memory result is
+`2bfdd78da0fb4a1f575701134c117f16db38e4451a0215eca81ee186ed2e3fce`.
+The installed adapter fingerprint manifest is deliberately unchanged. Do not
+apply the patch, install this full canvas, or submit a render from it until the
+workstation changes are reconciled, the actual GUI/API serialization and
+registered runtime are validated, and a reviewed versioned reconciliation is
+approved. The draft's nodes-only upgrade is separate.
+
+`tests/test_gtrg_full_canvas_capture.py` checks the editor link/node fingerprints,
+and, with GTRG_RECOVERED_ADAPTER set to the verified local RenderBridge directory,
+exercises the real capture function extracted from its exact audited source
+and recipe. It patches only an in-memory string. All 36 captured node records
+must match the original child graph; invalid gate wiring is rejected. The
+structural API projection is not a live browser API export or GPU test. It
+does not prove the original motion trajectory's real quality or timing.
+
+LTX 2.5 still uses the existing dedicated coordinator route; full canvas
+capture currently rejects LTX 2.5. The restored graph uses the 2.3 canvas and
+its connected trajectory controls; its `prompt_only` protocol value here
+selects the legacy canvas capture route, not the absence of the visible
+trajectory guide. Do not switch it to LTX 2.5 or a dedicated guide profile
+without implementing and validating renderer-specific dispatch. The older
+57-node workflow contains an additional separate renderer/feedback branch:
+it is not blindly attached, because that would duplicate execution. Cumulative
+evaluation requires controlled and calibrated evidence; it remains explicit.
