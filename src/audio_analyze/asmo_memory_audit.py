@@ -9,9 +9,13 @@ import math
 from pathlib import Path
 
 try:
+    from .asmo_generation_feedback import negative_candidate_issues
+    from .asmo_negative_prompt_memory import unique_terms
     from .ltx_strategy_scorer import STRATEGY_REQUIREMENTS, verified_strategy
     from .ltx_policy_store import TRUSTED_SCORE_SOURCES, _score_source, _valid_numeric_score
 except ImportError:
+    from asmo_generation_feedback import negative_candidate_issues
+    from asmo_negative_prompt_memory import unique_terms
     from ltx_strategy_scorer import STRATEGY_REQUIREMENTS, verified_strategy
     from ltx_policy_store import TRUSTED_SCORE_SOURCES, _score_source, _valid_numeric_score
 
@@ -218,7 +222,72 @@ def event_category(row):
     return "inconclusive_observation"
 
 
-def generation_audit(snapshot, patterns, negative_rows):
+def valid_string_list(value):
+    return isinstance(value, list) and all(isinstance(item, str) and item for item in value)
+
+
+def audit_negative_candidates(valid, linked_ids, rows, memory):
+    """Compare records, never infer efficacy from the existence of a failure."""
+    by_scene = {}
+    for event in valid.values():
+        if event["decision"] == "retry":
+            by_scene.setdefault((event["run_id"], event["clip_index"]), []).append(event)
+    linkage, mappings = Counter(), Counter()
+    seen = set()
+    issue_terms = (memory or {}).get("issue_terms")
+    for row in rows:
+        session, clip = row.get("session_id"), row.get("scene_id")
+        issues, terms = row.get("issues"), row.get("terms")
+        if not valid_string_list(issues) or not valid_string_list(terms) or not terms:
+            mappings["malformed_issue_or_term_list"] += 1
+        elif (not isinstance(issue_terms, dict)
+              or any(not valid_string_list(issue_terms.get(issue)) for issue in issues)):
+            mappings["current_mapping_unavailable"] += 1
+        else:
+            mapped = unique_terms(t for issue in issues for t in issue_terms[issue])
+            mappings["consistent_with_current_mapping" if terms == mapped else
+                     "differs_from_current_mapping"] += 1
+
+        if "source_event_id" in row:
+            key = row["source_event_id"]
+            event = valid.get(key) if isinstance(key, str) else None
+            if event is None:
+                linkage["linked_event_missing_or_invalid"] += 1
+                continue
+            expected = {"source_event_id": key, "status": "candidate_not_efficacy_tested",
+                        "scene_id": clip, "issues": issues, "terms": terms}
+            if (event["decision"] != "retry" or session != event["run_id"]
+                    or type(clip) is not int or clip != event["clip_index"]
+                    or row.get("candidate_status") != expected["status"]
+                    or not valid_string_list(issues) or not valid_string_list(terms) or not terms
+                    or issues != negative_candidate_issues(event["verdict"])
+                    or event.get("negative_prompt_candidate") != expected):
+                linkage["linked_candidate_payload_mismatch"] += 1
+            elif key not in linked_ids:
+                linkage["linked_event_missing_exact_failure_pattern"] += 1
+            elif key in seen:
+                linkage["duplicate_linked_candidate"] += 1
+            else:
+                linkage["exact_candidate_link_efficacy_untested"] += 1
+                seen.add(key)
+            continue
+        possible = by_scene.get((session, clip), []) if isinstance(session, str) and type(clip) is int else []
+        matching = [event for event in possible if valid_string_list(issues) and issues
+                    and issues == negative_candidate_issues(event["verdict"])]
+        linkage["legacy_one_issue_match_unverified" if len(matching) == 1 else
+                "legacy_ambiguous_issue_matches" if matching else
+                "legacy_no_issue_match"] += 1
+    return {
+        "linkage_counts": dict(linkage),
+        "current_term_mapping_counts": dict(mappings),
+        "recorded_event_candidates_without_exact_ledger_link": sum(
+            isinstance(event.get("negative_prompt_candidate"), dict) and key not in seen
+            for key, event in valid.items()),
+        "efficacy_assessment": "not_established_by_failure_link_or_term_mapping",
+    }
+
+
+def generation_audit(snapshot, patterns, negative_rows, negative_memory):
     raw = snapshot.read(GENERATION_MEMORY)
     # Schema v1 is separate from the quality gate version embedded in events.
     schema_ok = raw is not None and type(raw.get("version")) is int and raw["version"] == 1
@@ -308,6 +377,7 @@ def generation_audit(snapshot, patterns, negative_rows):
             row["decision"] in ("accept", "retry") and key not in linked_ids for key, row in valid.items()),
         "recipe_summary_counts": dict(recipe_counts),
         "negative_ledger_retry_candidates": dict(negative_candidates),
+        "negative_candidate_validation": audit_negative_candidates(valid, linked_ids, negative_rows, negative_memory),
         "assessment": "recorded_metadata_and_consistency_only_not_independent_media_verification",
     }
 
@@ -380,7 +450,7 @@ def audit_state(root):
                 for row in scenes),
         }
     summaries = snapshot.read("summaries/run_summaries.jsonl", lines=True)
-    generation = generation_audit(snapshot, patterns, negative_rows)
+    generation = generation_audit(snapshot, patterns, negative_rows, negative)
     changed = snapshot.stability()
     memory_sources = [name for name in snapshot.files if name.startswith(("memory/", "policy/"))]
     state_present = any(snapshot.files[name]["status"] != "missing" for name in memory_sources)
@@ -440,7 +510,7 @@ def main(argv=None):
     destination = args.report.resolve() if args.report else None
     if destination and any(destination == root or root in destination.parents for root in roots):
         parser.error("Report must be outside all audited state roots")
-    report = {"report_version": 2, "mode": "read_only", "comfy_discovery": discovery,
+    report = {"report_version": 3, "mode": "read_only", "comfy_discovery": discovery,
               "states": [audit_state(root) for root in roots]}
     payload = json.dumps(report, indent=2, allow_nan=False) + "\n"
     if destination:
