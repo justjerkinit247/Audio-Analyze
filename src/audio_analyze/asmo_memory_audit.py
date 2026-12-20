@@ -171,6 +171,147 @@ def weight_value(value):
     return None
 
 
+GENERATION_MEMORY = "memory/generation_motion_learning.json"
+
+
+def canonical(value):
+    try:
+        return json.dumps(value, sort_keys=True, allow_nan=False)
+    except (ValueError, TypeError):
+        return None
+
+
+def valid_event(key, row):
+    return (isinstance(key, str) and bool(key) and isinstance(row, dict)
+            and row.get("event_id") == key
+            and isinstance(row.get("run_id"), str) and bool(row["run_id"])
+            and type(row.get("clip_index")) is int and row["clip_index"] >= 0
+            and row.get("decision") in ("accept", "retry", "inconclusive")
+            and isinstance(row.get("verdict"), dict)
+            and row["verdict"].get("decision") == row["decision"]
+            and isinstance(row.get("metrics"), dict)
+            and isinstance(row.get("recipe"), dict)
+            and canonical(row) is not None)
+
+
+def event_category(row):
+    verdict = row["verdict"]
+    if row.get("provenance") != "measured_subject_motion_with_gemma_review" or not row["metrics"]:
+        return "missing_observation_metadata"
+    if row["decision"] == "accept":
+        narrative = verdict.get("review_policy") == "narrative_frame_evidence_v1"
+        review = verdict.get("narrative_review")
+        timing = (verdict.get("narrative_timing_version") == 1
+                  and verdict.get("narrative_timing_passed") is True
+                  and isinstance(review, dict) and review.get("decision") == "pass") if narrative else (
+                      verdict.get("beat_screen_version") == 1 and verdict.get("beat_screen_passed") is True)
+        prefix = "quality-v2:narrative-v1:" if narrative else "quality-v2:beat-v1:"
+        if (row["event_id"].startswith(prefix) and verdict.get("quality_gate_version") == 2
+                and verdict.get("quality_passed") is True and timing):
+            return "accept_v2_gate_metadata"
+        return "accept_legacy_or_gate_incomplete"
+    if row["decision"] == "retry":
+        reasons = verdict.get("reasons")
+        if isinstance(reasons, list) and reasons and all(isinstance(r, str) and r for r in reasons):
+            return "retry_with_recorded_reasons"
+        return "retry_without_recorded_reasons"
+    return "inconclusive_observation"
+
+
+def generation_audit(snapshot, patterns, negative_rows):
+    raw = snapshot.read(GENERATION_MEMORY)
+    # Schema v1 is separate from the quality gate version embedded in events.
+    schema_ok = raw is not None and type(raw.get("version")) is int and raw["version"] == 1
+    event_map = (raw or {}).get("events")
+    recipe_map = (raw or {}).get("recipes")
+    valid = {}
+    event_counts, decisions = Counter(), Counter()
+    if isinstance(event_map, dict):
+        for key, row in event_map.items():
+            if not schema_ok or not valid_event(key, row):
+                event_counts["invalid_or_unsupported_event"] += 1
+                continue
+            valid[key] = row
+            event_counts[event_category(row)] += 1
+            decisions[row["decision"]] += 1
+
+    # Match the entire recorded event, not just a scene number or a copied ID.
+    links = {}
+    linked_ids = set()
+    for filename, expected in (("winning_patterns.jsonl", "accept"), ("failure_patterns.jsonl", "retry")):
+        counts = Counter()
+        seen = set()
+        for row in patterns[filename]:
+            event_id = row.get("event_id")
+            if not isinstance(event_id, str) or not event_id:
+                counts["no_event_id"] += 1
+                continue
+            event = valid.get(event_id)
+            if event is None:
+                counts["event_missing_or_invalid"] += 1
+            elif event["decision"] != expected or canonical(row) != canonical(event):
+                counts["event_payload_or_decision_mismatch"] += 1
+            elif event_id in seen:
+                counts["duplicate_exact_event_record"] += 1
+            else:
+                counts["exact_event_match"] += 1
+                seen.add(event_id)
+                linked_ids.add(event_id)
+        links[filename] = dict(counts)
+
+    # Replay the writer's recipe keys and counters, without exporting recipes.
+    expected_recipes = {}
+    for event in valid.values():
+        if event["decision"] not in ("accept", "retry"):
+            continue
+        recipe = canonical(event["recipe"])
+        key = hashlib.sha256(recipe.encode()).hexdigest()[:16]
+        counter = expected_recipes.setdefault(key, {"recipe": recipe, "accepted": 0, "rejected": 0})
+        counter["accepted" if event["decision"] == "accept" else "rejected"] += 1
+    recipe_counts = Counter()
+    if isinstance(recipe_map, dict):
+        for key, row in recipe_map.items():
+            if not isinstance(row, dict) or not isinstance(row.get("recipe"), dict):
+                recipe_counts["invalid_summary"] += 1
+                continue
+            encoded = canonical(row["recipe"])
+            if (encoded is None or hashlib.sha256(encoded.encode()).hexdigest()[:16] != key
+                    or any(type(row.get(k)) is not int or row[k] < 0 for k in ("accepted", "rejected"))):
+                recipe_counts["invalid_summary"] += 1
+                continue
+            expected = expected_recipes.get(key)
+            if expected is None:
+                recipe_counts["no_available_events"] += 1
+            elif any(value != (encoded if k == "recipe" else row[k]) for k, value in expected.items()):
+                recipe_counts["event_count_or_recipe_mismatch"] += 1
+            else:
+                recipe_counts["matches_available_events"] += 1
+        recipe_counts["missing_summary"] = len(expected_recipes.keys() - recipe_map.keys())
+
+    # Old negative rows lack durable event IDs. Session/clip is discovery only.
+    candidates = Counter((row["run_id"], row["clip_index"]) for row in valid.values()
+                         if row["decision"] == "retry")
+    negative_candidates = Counter()
+    for row in negative_rows:
+        session, clip = row.get("session_id"), row.get("scene_id")
+        n = candidates[(session, clip)] if isinstance(session, str) and type(clip) is int else 0
+        negative_candidates["ambiguous_retry_candidates" if n > 1 else
+                            "one_retry_candidate_unverified" if n else "no_retry_candidate"] += 1
+    return {
+        "schema_v1_recognized": schema_ok,
+        "events_container_present": isinstance(event_map, dict),
+        "recipes_container_present": isinstance(recipe_map, dict),
+        "event_counts": dict(event_counts),
+        "decision_counts": dict(decisions),
+        "pattern_event_links": links,
+        "terminal_events_without_exact_pattern_match": sum(
+            row["decision"] in ("accept", "retry") and key not in linked_ids for key, row in valid.items()),
+        "recipe_summary_counts": dict(recipe_counts),
+        "negative_ledger_retry_candidates": dict(negative_candidates),
+        "assessment": "recorded_metadata_and_consistency_only_not_independent_media_verification",
+    }
+
+
 def audit_state(root):
     snapshot = Snapshot(root)
     ledger_name = "memory/strategy_scores.jsonl"
@@ -205,8 +346,10 @@ def audit_state(root):
             })
 
     pattern_counts = {}
+    patterns = {}
     for file, winning in (("winning_patterns.jsonl", True), ("failure_patterns.jsonl", False)):
         rows = snapshot.read("memory/" + file, lines=True)
+        patterns[file] = rows
         pattern_counts[file] = dict(Counter(pattern_category(row, winning) for row in rows))
 
     negative = snapshot.read("memory/asmo_negative_prompt_memory.json")
@@ -237,6 +380,7 @@ def audit_state(root):
                 for row in scenes),
         }
     summaries = snapshot.read("summaries/run_summaries.jsonl", lines=True)
+    generation = generation_audit(snapshot, patterns, negative_rows)
     changed = snapshot.stability()
     memory_sources = [name for name in snapshot.files if name.startswith(("memory/", "policy/"))]
     state_present = any(snapshot.files[name]["status"] != "missing" for name in memory_sources)
@@ -248,6 +392,7 @@ def audit_state(root):
         "strategy_ledger_counts": dict(strategy_counts),
         "skill_weights": weights,
         "pattern_counts": pattern_counts,
+        "generation_motion_learning": generation,
         "negative_memory": {
             "learned_term_count": len(term_counts) if isinstance(term_counts, dict) else None,
             "ledger_rows": len(negative_rows),
@@ -267,6 +412,8 @@ def audit_state(root):
             "Legacy rows may be valid or unsupported; absent provenance cannot establish either.",
             "Replay from the default weight is a diagnostic counterfactual, not a recovery prescription; missing history, migration, repeated updates and previous baselines can change the result.",
             "No raw review is linked to legacy strategy rows by durable session identity; active/previous reviews cannot safely validate old rows by scene number.",
+            "Generation event matches establish consistency of stored records, not the correctness of their verdicts; recipe replay includes only available well-formed events.",
+            "Negative-ledger session/clip candidates are not durable event links and cannot establish term provenance.",
             "No weights, policies, ledgers or media were changed or initialized.",
         ],
     }
@@ -293,7 +440,7 @@ def main(argv=None):
     destination = args.report.resolve() if args.report else None
     if destination and any(destination == root or root in destination.parents for root in roots):
         parser.error("Report must be outside all audited state roots")
-    report = {"report_version": 1, "mode": "read_only", "comfy_discovery": discovery,
+    report = {"report_version": 2, "mode": "read_only", "comfy_discovery": discovery,
               "states": [audit_state(root) for root in roots]}
     payload = json.dumps(report, indent=2, allow_nan=False) + "\n"
     if destination:
