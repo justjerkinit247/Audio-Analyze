@@ -60,16 +60,25 @@ split. This policy does not move existing modules or duplicate code.
   adapter hashes and memory/receipt schema versions are separate contracts.
   Do not rename or modify them as part of product numbering.
 
-## Run provenance (next integration)
+## Run provenance
 
-For future runs, record the two independent versions from versions.json,
+Cloud canary and local CPU preflight now write a separate, write-once
+preparation_provenance.json for newly prepared runs. This records declared
+component versions, registry hash, actual Git HEAD and dirty status when
+known, project Python, requested model, configuration and input hashes.
+Local preflight additionally records the static ComfyUI version if found and
+the checked adapter source hashes. The record is preparation-only, not proof
+of actual rendering, a signed attestation, or a verified runtime model.
+Full runtime integration remains a separate task.
+
+For future execution receipts, record the two independent versions from versions.json,
 the actual checkout commit, adapter/source hashes, LTX model/checkpoint,
 Gemma model, and ComfyUI/runtime identifiers in immutable run provenance.
 Record unknown values honestly, and distinguish the declared versions from
 the actual validated runtime. Do not overwrite existing manifests, invent
 versions for old runs, or invalidate resumable checkpoints merely to add
 labels. Implement and test this separately after the currently active run.
-The version registry itself does not yet automatically stamp runs.
+The preparation sidecar does not stamp the actual ComfyUI execution manifest.
 
 ## Independent 1.0 acceptance gates
 
@@ -89,7 +98,9 @@ The version registry itself does not yet automatically stamp runs.
   receipts, measured beat and action adherence and appropriate uncertainty.
 - Repeated matched comparisons and held-out inputs across intended
   subjects/models; document failures and effect sizes, no cherry-picking.
-- Demonstrate meaningful repeatable adaptive improvement while protecting
+- Demonstrate meaningful repeatable and cumulative adaptive improvement across
+  successive policy revisions, with retention/rollback tests (see
+  [compounding learning research](asmo_compounding_learning.md)), while protecting
   other quality metrics; no automatic promotion of unverified observations.
 - Verify memory integrity, provenance, replay/concurrency handling,
   failure recovery and independent interface/contract tests.

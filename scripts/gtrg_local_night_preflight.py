@@ -8,6 +8,7 @@ import sys
 import uuid
 
 from gtrg_ltx_cloud_canary import ROOT, digest, ffmpeg_path, make_excerpt, write
+from gtrg_run_provenance import adapter_fingerprints, capture_preparation, declared_comfy_version
 
 
 def locate_portable():
@@ -107,8 +108,15 @@ def main():
                         "-p", "test_phase4_continuation.py", "-v"], cwd=ROOT, env=env, check=True)
     if identify_adapter(bridge) != adapter:
         raise ValueError("Adapter changed during preflight")
-    write(run/"preflight_pass.json", {"status":"passed","adapter":adapter,
-          "graph_sha256":digest(operator),"soundtrack_sha256":digest(soundtrack),"seed_sha256":digest(image)})
+    hashes = {"graph_sha256": digest(operator), "soundtrack_sha256": digest(soundtrack),
+              "seed_sha256": digest(image)}
+    capture_preparation(ROOT, run, phase="local_cpu_preflight_passed", model=settings["model"],
+                        parameters={"seconds": settings["duration"], "fps": settings["fps"],
+                                    "scenes": settings["scenes"], "attempts": settings["attempts"],
+                                    "motion_profile": settings["motion_profile"]},
+                        adapter={"profile": adapter, "verified_source_files": adapter_fingerprints(ROOT, bridge, adapter)},
+                        comfy_version=declared_comfy_version(comfy), artifacts=hashes)
+    write(run/"preflight_pass.json", {"status":"passed","adapter":adapter, **hashes})
     print(f"Preflight complete. No render submitted. Prepared API graph: {operator}", flush=True)
     print("Use the editor workflow with the same soundtrack, seed, project Python, 12s total, 3 scenes, 24 FPS, 1 attempt.")
     print(f"Soundtrack: {soundtrack}\nSeed: {image}\nProject Python: {sys.executable}")

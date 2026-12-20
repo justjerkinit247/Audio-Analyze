@@ -19,6 +19,8 @@ import urllib.request
 import uuid
 import wave
 
+from gtrg_run_provenance import capture_preparation
+
 ROOT = Path(__file__).resolve().parents[1]
 ENDPOINT = "https://api.ltx.io/v2/audio-to-video"
 MODEL = "ltx-2-5-fast"
@@ -225,6 +227,11 @@ def main():
                   random_seed_control="not_documented", promotion_allowed=False,
                   arms={a: dict(prompt=p["prompt"], status="planned", idempotency_key=str(uuid.uuid4()))
                         for a, p in requests.items()})
+    capture_preparation(ROOT, run, phase="cloud_canary_prepared", model=MODEL,
+                        parameters={"resolution": RESOLUTION, "fps": FPS, "seconds": SECONDS,
+                                    "persistent_learning": False, "local_gemma_preparation": False},
+                        artifacts={"seed_image": ledger["seed_image_sha256"],
+                                   "audio_excerpt": ledger["audio_sha256"]})
     write(run / "jobs.json", ledger)
     write(run / "audio_analysis.json", beats)
     print(f"Run directory: {run}\nTwo six-second jobs: estimated $1.08 total.", flush=True)
