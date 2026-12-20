@@ -531,6 +531,18 @@ def memory_lock(root):
         lock.unlink(missing_ok=True)
 
 
+def negative_candidate_issues(verdict):
+    """Stable v1 mapping from recorded reject reasons to proposed prompt issues."""
+    reasons = verdict.get('reasons')
+    if not isinstance(reasons, list):
+        return []
+    issues = [issue for issue in reasons
+              if isinstance(issue, str) and (issue in QUALITY_TERMS or issue == 'frozen_subjects')]
+    if 'frozen_subjects' in issues:
+        issues.append('motion_intent_mismatch')
+    return issues
+
+
 def record_observation(state_root, *, event_id, run_id, clip_index, verdict, metrics, recipe):
     """Idempotently feed actual generation outcomes into existing ASMO memory."""
     from . import asmo_memory_bank as bank
@@ -568,13 +580,14 @@ def record_observation(state_root, *, event_id, run_id, clip_index, verdict, met
             for issue, terms in QUALITY_TERMS.items():
                 existing['issue_terms'].setdefault(issue, terms)
             negatives.write_json(negatives.memory_path(state_root), existing)
-            issues = [issue for issue in verdict.get('reasons', [])
-                      if issue in QUALITY_TERMS or issue == 'frozen_subjects']
-            if 'frozen_subjects' in issues:
-                issues.append('motion_intent_mismatch')
+            issues = negative_candidate_issues(verdict)
             packet = dict(session_id=run_id, scene_feedback=[dict(scene_id=clip_index,
                           detected_issues=issues, scores={})])
-            negatives.update_negative_prompt_memory_from_feedback(state_root, packet)
+            result = negatives.update_negative_prompt_memory_from_feedback(
+                state_root, packet, source_event_id=event_id)
+            candidate = result['generation_candidate']
+            if candidate is not None:
+                record['negative_prompt_candidate'] = candidate
             bank.append_jsonl(bank.memory_root(state_root)/'failure_patterns.jsonl', record)
         elif decision == 'accept':
             bank.append_jsonl(bank.memory_root(state_root)/'winning_patterns.jsonl', record)

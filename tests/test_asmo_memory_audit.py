@@ -178,6 +178,71 @@ class MemoryAuditTests(unittest.TestCase):
         self.assertEqual(gen["recipe_summary_counts"], {"missing_summary": 1})
         self.assertEqual(gen["terminal_events_without_exact_pattern_match"], 1)
 
+    def test_new_generation_negative_candidate_is_durably_linked_and_unproven(self):
+        from src.audio_analyze.asmo_generation_feedback import record_observation
+        kwargs = dict(event_id="sample", run_id="run", clip_index=1,
+                      verdict={"decision": "retry", "reasons": ["frozen_subjects"]},
+                      metrics={"status": "measured"}, recipe={"private": "recipe"})
+        self.assertEqual(record_observation(self.root, **kwargs)["status"], "recorded")
+        self.assertEqual(record_observation(self.root, **kwargs)["status"], "already_recorded")
+        report = audit_state(self.root)
+        counts = report["generation_motion_learning"]["negative_candidate_validation"]
+        self.assertEqual(counts["linkage_counts"], {"exact_candidate_link_efficacy_untested": 1})
+        self.assertEqual(counts["current_term_mapping_counts"], {"consistent_with_current_mapping": 1})
+        self.assertEqual(counts["recorded_event_candidates_without_exact_ledger_link"], 0)
+        self.assertNotIn("frozen foreground subjects", json.dumps(report))
+        before = self.snapshot()
+        self.assertEqual(audit_state(self.root), report)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_linked_candidate_payload_mismatch_duplicate_and_missing_pattern(self):
+        from src.audio_analyze.asmo_generation_feedback import record_observation
+        record_observation(self.root, event_id="a", run_id="run", clip_index=1,
+                           verdict={"decision": "retry", "reasons": ["frozen_subjects"]},
+                           metrics={"status": "measured"}, recipe={})
+        path = self.root / "memory/negative_prompt_ledger.jsonl"
+        row = json.loads(path.read_text().strip())
+        ledger(path, [row, row, {**row, "terms": ["different"]},
+                      {**row, "source_event_id": "not-there"}])
+        report = audit_state(self.root)["generation_motion_learning"]["negative_candidate_validation"]
+        self.assertEqual(report["linkage_counts"],
+                         {"exact_candidate_link_efficacy_untested": 1, "duplicate_linked_candidate": 1,
+                          "linked_candidate_payload_mismatch": 1, "linked_event_missing_or_invalid": 1})
+        (self.root / "memory/failure_patterns.jsonl").unlink()
+        report = audit_state(self.root)["generation_motion_learning"]["negative_candidate_validation"]
+        self.assertEqual(report["linkage_counts"]["linked_event_missing_exact_failure_pattern"], 2)
+        self.assertEqual(report["recorded_event_candidates_without_exact_ledger_link"], 1)
+
+    def test_legacy_reason_match_and_mapping_never_become_verified(self):
+        first = self.generation_event("legacy-a", "retry",
+                                      verdict={"decision": "retry", "reasons": ["frozen_subjects"]})
+        second = self.generation_event("legacy-b", "retry",
+                                       verdict={"decision": "retry", "reasons": ["anatomy_unstable"]})
+        write(self.root / "memory/generation_motion_learning.json",
+              {"version": 1, "events": {r["event_id"]: r for r in (first, second)}, "recipes": {}})
+        write(self.root / "memory/asmo_negative_prompt_memory.json",
+              {"issue_terms": {"frozen_subjects": ["term a"], "motion_intent_mismatch": ["term b"]}})
+        ledger(self.root / "memory/negative_prompt_ledger.jsonl",
+               [{"session_id": "private-run", "scene_id": 1,
+                 "issues": ["frozen_subjects", "motion_intent_mismatch"], "terms": ["term a", "term b"]},
+                {"session_id": "private-run", "scene_id": 1,
+                 "issues": ["frozen_subjects", "motion_intent_mismatch"], "terms": ["other"]},
+                {"session_id": "private-run", "scene_id": 1, "issues": [], "terms": []}])
+        counts = audit_state(self.root)["generation_motion_learning"]["negative_candidate_validation"]
+        self.assertEqual(counts["linkage_counts"], {"legacy_one_issue_match_unverified": 2, "legacy_no_issue_match": 1})
+        self.assertEqual(counts["current_term_mapping_counts"],
+                         {"consistent_with_current_mapping": 1, "differs_from_current_mapping": 1,
+                          "malformed_issue_or_term_list": 1})
+
+    def test_retry_without_supported_issue_does_not_invent_candidate(self):
+        from src.audio_analyze.asmo_generation_feedback import record_observation
+        record_observation(self.root, event_id="x", run_id="run", clip_index=1,
+                           verdict={"decision": "retry", "reasons": ["unknown"]},
+                           metrics={"status": "measured"}, recipe={})
+        gen = audit_state(self.root)["generation_motion_learning"]
+        self.assertEqual(gen["negative_candidate_validation"]["linkage_counts"], {})
+        self.assertEqual(gen["negative_candidate_validation"]["recorded_event_candidates_without_exact_ledger_link"], 0)
+
     def test_report_refuses_overwrite_and_inside_state(self):
         dest = Path(self.temp.name) / "report.json"
         dest.write_text("keep", encoding="utf-8")

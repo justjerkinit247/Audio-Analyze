@@ -203,13 +203,33 @@ def extract_feedback_terms(feedback_packet: dict, memory: dict | None = None) ->
     }
 
 
-def update_negative_prompt_memory_from_feedback(state_root: Path, feedback_packet: dict | None = None) -> dict:
+def update_negative_prompt_memory_from_feedback(
+    state_root: Path, feedback_packet: dict | None = None, *, source_event_id: str | None = None
+) -> dict:
+    """Record candidate terms; a failure link does not establish intervention efficacy."""
+    if source_event_id is not None:
+        if not isinstance(source_event_id, str) or not source_event_id:
+            raise ValueError("source_event_id must be a nonempty string")
+        scenes = (feedback_packet or {}).get("scene_feedback")
+        if not isinstance(scenes, list) or len(scenes) != 1 or not isinstance(scenes[0], dict):
+            raise ValueError("Generation-linked feedback must describe exactly one scene")
     state_root = Path(state_root)
     memory = load_negative_prompt_memory(state_root)
     if feedback_packet is None:
         feedback_packet = read_json(state_root / "active" / "feedback" / "feedback_packet.json", default={}) or {}
 
     extracted = extract_feedback_terms(feedback_packet, memory=memory)
+    candidate = None
+    if source_event_id is not None and extracted["scene_terms"]:
+        row = extracted["scene_terms"][0]
+        candidate = {
+            "source_event_id": source_event_id,
+            "status": "candidate_not_efficacy_tested",
+            "scene_id": row["scene_id"],
+            "issues": row["issues"],
+            "terms": row["terms"],
+        }
+        extracted["generation_candidate"] = candidate
     now = datetime.now(timezone.utc).isoformat()
     memory["updated_at_utc"] = now
     memory["last_session_id"] = extracted.get("session_id")
@@ -235,6 +255,8 @@ def update_negative_prompt_memory_from_feedback(state_root: Path, feedback_packe
                 "issues": row.get("issues", []),
                 "terms": row.get("terms", []),
                 "scores": row.get("scores", {}),
+                **({"source_event_id": source_event_id,
+                    "candidate_status": "candidate_not_efficacy_tested"} if candidate else {}),
             },
         )
 
@@ -247,6 +269,7 @@ def update_negative_prompt_memory_from_feedback(state_root: Path, feedback_packe
         "global_term_count": len(memory.get("term_counts", {})),
         "scene_count": len(extracted.get("scene_terms", [])),
         "global_terms": extracted.get("global_terms", []),
+        "generation_candidate": candidate,
     }
 
 
