@@ -129,7 +129,8 @@ def patch_plan_with_memory(plan: dict, feedback_packet: dict, strategy_scores: d
     return next_plan
 
 
-def build_next_plan(plan_json: Path, state_root: Path, output: Path) -> dict:
+def build_next_plan(plan_json: Path, state_root: Path, output: Path, *,
+                    update_negative_memory: bool = True, negative_summary: dict | None = None) -> dict:
     plan_json = Path(plan_json)
     state_root = Path(state_root)
     plan = read_json(plan_json, default={}) or {}
@@ -139,7 +140,10 @@ def build_next_plan(plan_json: Path, state_root: Path, output: Path) -> dict:
     feedback = read_json(state_root / "active" / "feedback" / "feedback_packet.json", default={}) or {}
     scores = read_json(state_root / "active" / "feedback" / "strategy_scores.json", default={}) or {}
     memory = load_memory(state_root)
-    negative_summary = update_negative_prompt_memory_from_feedback(state_root, feedback_packet=feedback)
+    if update_negative_memory:
+        negative_summary = update_negative_prompt_memory_from_feedback(state_root, feedback_packet=feedback)
+    elif negative_summary is None:
+        negative_summary = {"status": "skipped_updates_disabled"}
     patched = patch_plan_with_memory(plan, feedback, scores, memory)
     patched = apply_negative_memory_to_plan_data(patched, state_root)
     patched["asmo_negative_prompt_memory_summary"] = negative_summary
