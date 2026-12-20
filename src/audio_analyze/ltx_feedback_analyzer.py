@@ -154,13 +154,13 @@ def average(values):
     return round(sum(vals) / len(vals), 3) if vals else None
 
 
-def build_feedback_packet(state_root: Path) -> dict:
+def build_feedback_packet(state_root: Path, *, persist_policy_defaults: bool = True) -> dict:
     state_root = Path(state_root)
     manifest = read_json(state_root / "active" / "manifest.json", default={}) or {}
     features = extract_from_state(state_root)
     write_features_jsonl(state_root, features)
     scene_feedback = [analyze_feature(row) for row in features]
-    policy = load_policy(state_root)
+    policy = load_policy(state_root, persist_defaults=persist_policy_defaults)
     best = choose_best_strategies(policy)
 
     summary = {
