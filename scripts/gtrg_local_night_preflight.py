@@ -12,6 +12,20 @@ from gtrg_run_provenance import adapter_fingerprints, capture_preparation, decla
 from gtrg_gpu_runtime import run_gpu_gate
 
 
+# Current phase-4 worker's default. Model selection requires a separately
+# verified worker binding, not merely changing this readiness check.
+OLLAMA_MODEL = "gemma3:4b"
+OLLAMA_URL = "http://127.0.0.1:11434"
+
+
+def check_ollama(*, allow_start=False):
+    """Reuse the existing live-run startup implementation, never pulling a model."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from audio_analyze.ollama_startup import ensure_ollama
+    ensure_ollama(OLLAMA_URL, OLLAMA_MODEL, allow_download=False,
+                  allow_restart=False, allow_start=allow_start)
+
+
 def locate_portable():
     home = Path.home()
     for p in (home / "Downloads/ComfyUI-Setup/ComfyUI_windows_portable",
@@ -91,6 +105,8 @@ def main():
     preset = run_settings(args.pilot)
     run = jobs.parent / (("pilot_preflight_" if args.pilot else "night_preflight_") + uuid.uuid4().hex[:8])
     run.mkdir()
+    print(f"Checking required local Ollama model {OLLAMA_MODEL} (no download or restart).", flush=True)
+    check_ollama(allow_start=True)
     gpu_receipt=run/"gpu_runtime.json"
     print("Checking actual embedded PyTorch/CUDA runtime and tiny GPU computation (no render).",flush=True)
     run_gpu_gate(embedded,comfy,gpu_receipt)
@@ -124,13 +140,15 @@ def main():
               "seed_sha256": digest(image)}
     capture_preparation(ROOT, run, phase="local_cpu_preflight_passed", model=settings["model"],
                         parameters={"purpose": "runtime_pilot" if args.pilot else "continuation",
+                                    "ollama_readiness_model": OLLAMA_MODEL,
                                     "seconds": settings["duration"], "fps": settings["fps"],
                                     "scenes": settings["scenes"], "attempts": settings["attempts"],
                                     "motion_profile": settings["motion_profile"]},
                         adapter={"profile": adapter, "verified_source_files": adapter_fingerprints(ROOT, bridge, adapter)},
                         comfy_version=declared_comfy_version(comfy), artifacts=hashes)
     write(run/"preflight_pass.json", {"status":"passed","adapter":adapter,
-                                      "gpu_runtime_sha256":digest(gpu_receipt), **hashes})
+                                      "gpu_runtime_sha256":digest(gpu_receipt),
+                                      "ollama_readiness_model":OLLAMA_MODEL, **hashes})
     print(f"Preflight complete. No render submitted. Prepared API graph: {operator}", flush=True)
     print(f'Submit through the guarded command only: python scripts/gtrg_local_night_submit.py --prepared "{run}" --live')
     print(f"Soundtrack: {soundtrack}\nSeed: {image}\nProject Python: {sys.executable}")

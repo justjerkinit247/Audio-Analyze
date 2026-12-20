@@ -31,7 +31,9 @@ python scripts/gtrg_local_night_preflight.py
 The latest cloud canary must be complete and intact. Optional --jobs selects a
 specific jobs.json, --portable specifies a nonstandard portable installation.
 This creates a 12-second soundtrack from the same source offset, prepares
-three four-second scenes at 24 fps with one attempt each, runs the mandatory
+three four-second scenes at 24 fps with one attempt each, restores the existing
+Ollama startup/readiness check for the current Gemma 3 4B default (no downloads
+or restarts; may start an existing local model service), runs the mandatory
 [isolated GPU runtime gate](gtrg_gpu_runtime_gate.md), verifies installed
 Phase 4 adapter file hashes, checks the actual operator and child graph and
 all 288 output frames/audio slices with embedded ComfyUI Python on CPU,

@@ -137,6 +137,7 @@ class SubmitTests(unittest.TestCase):
         self.graph={"1":{"class_type":"AAOInputs","inputs":{}}}
         self.validate=Mock(return_value=(self.graph,self.identity))
         self.gate=Mock(return_value=dict(self.identity))
+        self.ollama_check=Mock()
         self.calls=[]
         self.stats=dict(system=dict(pytorch_version=self.identity["torch_version"],python_version="3.12.10 (mock)"),
                         devices=[dict(name="cuda:0 NVIDIA GeForce GTX 1070 : native",type="cuda",index=0)])
@@ -150,7 +151,7 @@ class SubmitTests(unittest.TestCase):
         raise AssertionError(path)
 
     def run_submit(self,**kwargs):
-        return submitter.submit(self.root,self.root,call=kwargs.get("call",self.call),gate=self.gate,validate=self.validate)
+        return submitter.submit(self.root,self.root,call=kwargs.get("call",self.call),gate=self.gate,validate=self.validate,ollama_check=self.ollama_check)
 
     def test_good_gate_posts_once_and_marker_blocks_repeat(self):
         self.assertEqual(self.run_submit(),"mock-id")
@@ -158,6 +159,21 @@ class SubmitTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"already attempted"):
             self.run_submit()
         self.assertEqual(self.calls.count("/prompt"),1)
+
+    def test_ollama_missing_blocks_before_render_and_gpu(self):
+        self.ollama_check.side_effect=RuntimeError("Ollama offline")
+        with self.assertRaisesRegex(RuntimeError,"Ollama offline"):
+            self.run_submit()
+        self.gate.assert_not_called()
+        self.assertNotIn("/prompt",self.calls)
+        self.assertFalse((self.root/"submit_attempt.json").exists())
+
+    def test_ollama_goes_offline_after_gpu_probe_blocks_post(self):
+        self.ollama_check.side_effect=[None,RuntimeError("Ollama offline")]
+        with self.assertRaisesRegex(RuntimeError,"Ollama offline"):
+            self.run_submit()
+        self.gate.assert_called_once()
+        self.assertNotIn("/prompt",self.calls)
 
     def test_queue_busy_blocks_before_gpu_probe(self):
         self.queue["queue_running"]=[["job"]]

@@ -34,6 +34,12 @@ one attempt, using the same guarded submit command. It retains the independent
 three-scene synthetic regression check. The pilot does not prove real scene
 continuation or ASMO improvement.
 
+The supported preflight also reuses the earlier live-run Ollama startup helper
+for the current Gemma 3 4B default. The server/model must be available, and
+submission checks again without starting, restarting, or downloading anything.
+This checks availability, not actual prompt/vision inference or all workers
+using the same model; do not substitute another tag without binding the worker.
+
 After repair, rerun the night preflight; previous CPU-only preparations
 are not valid for guarded submission. Use the exact guarded command printed
 by the new preflight, with explicit operator approval. The submitter verifies
