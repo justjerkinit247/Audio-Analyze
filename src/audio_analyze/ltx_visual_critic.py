@@ -4,6 +4,11 @@ from pathlib import Path
 import argparse
 import json
 
+try:
+    from .ltx_feature_extractor import normalize_score as _normalize_score
+except ImportError:
+    from ltx_feature_extractor import normalize_score as _normalize_score
+
 
 def read_json(path: Path, default=None):
     path = Path(path)
@@ -19,16 +24,18 @@ def write_json(path: Path, data) -> Path:
     return path
 
 
-def normalize_score(value, default=0.65):
-    if value is None:
-        return default
-    try:
-        v = float(value)
-    except Exception:
-        return default
-    if v > 1:
-        v = v / 10.0
-    return max(0.0, min(1.0, v))
+def normalize_score(value, default=None):
+    return _normalize_score(value, default)
+
+
+def score_with_source(external, human):
+    score = normalize_score(external)
+    if score is not None:
+        return round(score, 3), "external_critic_report"
+    score = normalize_score(human)
+    if score is not None:
+        return round(score, 3), "human_scorecard"
+    return None, "missing"
 
 
 def load_scorecard(state_root: Path) -> dict:
@@ -52,37 +59,42 @@ def build_visual_critic_report(state_root: Path, external_critic_json: Path | No
         scene_id = int(result.get("clip_index") or 0)
         human = score_for_scene(scorecard, scene_id)
         external_scene = (external or {}).get(f"scene_{scene_id:02d}", {}) if isinstance(external, dict) else {}
-        prompt_match = normalize_score(external_scene.get("prompt_match"), normalize_score(human.get("prompt_obedience"), 0.65))
-        motion_readability = normalize_score(external_scene.get("motion_readability"), normalize_score(human.get("motion_match"), 0.65))
-        camera_match = normalize_score(external_scene.get("camera_match"), normalize_score(human.get("camera_match"), 0.65))
-        seed_fidelity = normalize_score(external_scene.get("seed_fidelity"), 0.75)
-        continuity = normalize_score(external_scene.get("continuity"), 0.75)
+        if not isinstance(external_scene, dict):
+            external_scene = {}
+        human_fields = {
+            "prompt_match": "prompt_obedience",
+            "motion_readability": "motion_match",
+            "camera_match": "camera_match",
+            "seed_fidelity": "seed_fidelity",
+            "continuity": "continuity",
+        }
+        pairs = {
+            metric: score_with_source(external_scene.get(metric), human.get(human_key))
+            for metric, human_key in human_fields.items()
+        }
+        scores = {metric: pair[0] for metric, pair in pairs.items()}
+        evidence = {metric: pair[1] for metric, pair in pairs.items()}
         flags = []
-        if camera_match < 0.6:
-            flags.append("camera_problem")
-        if motion_readability < 0.6:
-            flags.append("motion_not_readable")
-        if prompt_match < 0.6:
-            flags.append("prompt_mismatch")
-        if seed_fidelity < 0.65:
-            flags.append("seed_drift")
-        if continuity < 0.65:
-            flags.append("continuity_problem")
-        if prompt_match >= 0.78 and motion_readability >= 0.78 and camera_match >= 0.78:
+        for metric, threshold, flag in (
+            ("camera_match", 0.6, "camera_problem"),
+            ("motion_readability", 0.6, "motion_not_readable"),
+            ("prompt_match", 0.6, "prompt_mismatch"),
+            ("seed_fidelity", 0.65, "seed_drift"),
+            ("continuity", 0.65, "continuity_problem"),
+        ):
+            if scores[metric] is not None and scores[metric] < threshold:
+                flags.append(flag)
+        if all(scores[m] is not None and scores[m] >= 0.78
+               for m in ("prompt_match", "motion_readability", "camera_match")):
             flags.append("winning_visual_pattern")
         scenes.append({
             "scene_id": scene_id,
             "source_result": str(result_path),
-            "visual_scores": {
-                "prompt_match": round(prompt_match, 3),
-                "motion_readability": round(motion_readability, 3),
-                "camera_match": round(camera_match, 3),
-                "seed_fidelity": round(seed_fidelity, 3),
-                "continuity": round(continuity, 3),
-            },
+            "visual_scores": scores,
+            "score_evidence": evidence,
             "detected_flags": flags,
             "notes": external_scene.get("notes") or human.get("notes"),
-            "external_critic_used": bool(external_scene),
+            "external_critic_used": "external_critic_report" in evidence.values(),
         })
     report = {"scene_count": len(scenes), "scenes": scenes}
     write_json(state_root / "active" / "critic" / "visual_critic_report.json", report)
@@ -100,3 +112,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
