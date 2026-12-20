@@ -39,6 +39,28 @@ py -m src.audio_analyze.ltx_intelligence_loop `
   --output-plan "outputs\ltx_video_run\holy_cheeks_ltx_plan_next.json"
 ```
 
+## Evidence-gated learning
+
+Missing or invalid review values are recorded as JSON `null` with missing evidence,
+not estimated quality scores. Strategies are ranked only when all required inputs
+are present for at least one common scene. The score report identifies scored and
+unscored strategies and includes the evidence counts. Explicit human scores and
+explicitly supplied external critic reports remain labeled by source; an external
+report is not independently validated by this loop.
+
+With no trusted review, the strategy scorer emits an empty ranking and the memory
+bank does not adjust skill weights based on fabricated scores. Prompt diagnostics
+can still inform planning but are not recorded as observed quality failures.
+Old strategy rows without evidence metadata cannot be reused as verified winners.
+Existing skill weights and historical memory files are preserved; this change
+does not retroactively reconstruct or reset previously learned weights.
+
+Regression test (CPU only, no API or video generation):
+
+```powershell
+python -m unittest discover -s tests -p test_asmo_evidence_learning.py
+```
+
 ## Local test
 
 ```powershell
