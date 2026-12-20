@@ -12,7 +12,7 @@ try:
     from .ltx_visual_critic import build_visual_critic_report
     from .ltx_strategy_scorer import score_strategies
     from .asmo_memory_bank import init_memory_bank, update_memory_from_active_state
-    from .ltx_next_scene_planner import build_next_plan
+    from .ltx_next_scene_planner import build_next_plan, validate_adaptive_plan, validate_negative_plan_input
 except ImportError:
     from audio_analysis_upgrade import analyze_beat_grid, score_scene_boundaries
     from ltx_feature_extractor import extract_from_state, write_features_jsonl
@@ -21,7 +21,7 @@ except ImportError:
     from ltx_visual_critic import build_visual_critic_report
     from ltx_strategy_scorer import score_strategies
     from asmo_memory_bank import init_memory_bank, update_memory_from_active_state
-    from ltx_next_scene_planner import build_next_plan
+    from ltx_next_scene_planner import build_next_plan, validate_adaptive_plan, validate_negative_plan_input
 
 
 AUDIO_EXTENSIONS = {".wav", ".flac", ".aiff", ".aif", ".mp3", ".ogg", ".m4a", ".aac"}
@@ -125,6 +125,8 @@ def run_intelligence_loop(
 
     plan = read_json(plan_json, default={}) or {}
     validate_plan_has_results(plan, plan_json)
+    validate_adaptive_plan(plan)
+    validate_negative_plan_input(plan)
 
     resolved_audio, audio_meta = resolve_audio_path(audio, plan, audio_dir=Path(audio_dir))
     summary["audio_resolution"] = audio_meta
