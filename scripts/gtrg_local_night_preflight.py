@@ -20,6 +20,30 @@ def locate_portable():
     raise ValueError("Portable ComfyUI not found; use --portable with its full folder path")
 
 
+def identify_adapter(bridge, repo=ROOT):
+    """Recognize only the original repo contract or the exact audited workstation snapshot."""
+    recorded = json.loads((repo / "comfy/phase4/recovered_adapter_manifest.json").read_text(encoding="utf-8"))
+    expected = recorded["files"]
+    installed_files = {p.relative_to(bridge).as_posix() for p in (bridge/"phase4").glob("*")
+                       if p.is_file() and p.suffix in (".py", ".json")}
+    expected_phase = {name for name in expected if name.startswith("phase4/")}
+    if installed_files == expected_phase and all((bridge/name).is_file() and digest(bridge/name)==sha
+                                                  for name,sha in expected.items()):
+        return "recovered_workstation_20261220"
+    originals = {"phase4/"+name for name in ("continuation.py","storage.py","timeline.py",
+                 "motion.py","semantic_motion.py","native_recipe.json")}
+    if originals.issubset(installed_files) and installed_files.issubset(
+            {p.relative_to(repo/"comfy").as_posix() for p in (repo/"comfy/phase4").glob("*")
+             if p.is_file() and p.suffix in (".py",".json")}) and all(
+            (repo/"comfy"/name).is_file() and digest(bridge/name)==digest(repo/"comfy"/name)
+            for name in originals):
+        return "repository_adapter"
+    differences = [name for name,sha in expected.items()
+                   if not (bridge/name).is_file() or digest(bridge/name)!=sha]
+    raise ValueError("Unrecognized installed adapter; do not render. Snapshot differences: " +
+                     ", ".join(differences or sorted(installed_files ^ expected_phase)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=Path, help="jobs.json from successful cloud canary")
@@ -51,11 +75,9 @@ def main():
     packages = comfy / "custom_nodes"
     if not embedded.is_file() or not packages.is_dir():
         raise ValueError("Invalid portable install")
-    installed = packages / "ComfyUI_AudioAnalyze_RenderBridge/phase4"
-    for name in ("continuation.py", "storage.py", "timeline.py", "motion.py",
-                 "semantic_motion.py", "native_recipe.json"):
-        if not (installed / name).is_file() or digest(installed / name) != digest(ROOT / "comfy/phase4" / name):
-            raise ValueError(f"Installed continuation adapter differs from repo: {name}. Do not render until reconciled.")
+    bridge = packages / "ComfyUI_AudioAnalyze_RenderBridge"
+    adapter = identify_adapter(bridge)
+    print(f"Recognized adapter: {adapter}", flush=True)
     run = jobs.parent / ("night_preflight_" + uuid.uuid4().hex[:8])
     run.mkdir()
     soundtrack = run / "local_soundtrack.wav"
@@ -77,8 +99,16 @@ def main():
     print("Checking checkpoint, anchor, resume and synthetic export contracts (CPU only).", flush=True)
     subprocess.run([str(embedded), "-c", "import av, imageio_ffmpeg, numpy, torch, PIL"],
                    cwd=ROOT, env=env, check=True)
-    subprocess.run([str(embedded), "-m", "unittest", "discover", "-s", "tests",
-                    "-p", "test_phase4_continuation.py", "-v"], cwd=ROOT, env=env, check=True)
+    if adapter == "recovered_workstation_20261220":
+        subprocess.run([str(embedded), str(ROOT/"comfy/phase4/check_recovered_continuation.py"),
+                        str(bridge)], cwd=ROOT, env=env, check=True)
+    else:
+        subprocess.run([str(embedded), "-m", "unittest", "discover", "-s", "tests",
+                        "-p", "test_phase4_continuation.py", "-v"], cwd=ROOT, env=env, check=True)
+    if identify_adapter(bridge) != adapter:
+        raise ValueError("Adapter changed during preflight")
+    write(run/"preflight_pass.json", {"status":"passed","adapter":adapter,
+          "graph_sha256":digest(operator),"soundtrack_sha256":digest(soundtrack),"seed_sha256":digest(image)})
     print(f"Preflight complete. No render submitted. Prepared API graph: {operator}", flush=True)
     print("Use the editor workflow with the same soundtrack, seed, project Python, 12s total, 3 scenes, 24 FPS, 1 attempt.")
     print(f"Soundtrack: {soundtrack}\nSeed: {image}\nProject Python: {sys.executable}")
