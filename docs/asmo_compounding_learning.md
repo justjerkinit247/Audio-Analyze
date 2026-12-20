@@ -80,7 +80,7 @@ does not validate hand articulation or instrument playing.
    Publish a final evaluation only when the policy is frozen. Roll back to
    the last approved context-specific policy if real new evidence regresses.
 
-First acceptance experiment: two sequential eligible interventions, with
+The [cumulative experiment contract](asmo_cumulative_experiment.md) now implements the offline fixed-panel review gate, with synthetic CPU validation only. First real acceptance experiment: two sequential eligible interventions, with
 previously approved tasks and a new held-out task, explicit predecessor hashes,
 and calibrated measurements. Report retained gain and any regression,
 not just the best candidate. Existing five-pair screening minimum is not a
