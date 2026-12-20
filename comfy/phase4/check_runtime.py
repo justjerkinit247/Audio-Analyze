@@ -59,7 +59,7 @@ async def check(comfy_path, packages, api, overrides=None):
         if not package.is_dir() or not await nodes.load_custom_node(str(package)):
             raise RuntimeError("Guided check requires installed ComfyUI-LTXVideo")
     recipe = graph_module.graph({"fps":operator[0]["fps"],"attempts":operator[0]["attempts"],
-                                 "motion_profile":profile},Path("fixture"),2)
+                                 "motion_profile":profile},Path("fixture"),1 if operator[0]["scenes"] == 1 else 2)
     for title,g in (("operator",parent),("scene",recipe)):
         valid, reason, outputs, errors = await execution.validate_prompt("offline",g,None)
         if not valid or errors:

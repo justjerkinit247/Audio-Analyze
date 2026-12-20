@@ -3,6 +3,10 @@
 Gospel Twerk Reel Generator — independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.14.0-alpha.4 — 2026-12-20
+
+- Optional two-second, single-scene LTX 2.3 runtime pilot through the existing guarded preparation and submission path. The twelve-second default stays unchanged. CPU regression checks remain mandatory; real model stability and continuation are separate. ASMO unchanged.
+
 ## 0.14.0-alpha.3 — 2026-12-20
 
 - Mandatory isolated Windows NVIDIA runtime preflight for the local night preparation and guarded submission, including architecture compatibility, resource diagnostics and tiny synchronized CUDA arithmetic.

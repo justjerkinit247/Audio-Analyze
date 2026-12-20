@@ -1,4 +1,4 @@
-"""Prepare and check a 3-scene local continuation run; never submit a render."""
+"""Prepare and check a local model pilot or 3-scene continuation run; never submit a render."""
 import argparse
 import json
 import os
@@ -46,10 +46,18 @@ def identify_adapter(bridge, repo=ROOT):
                      ", ".join(differences or sorted(installed_files ^ expected_phase)))
 
 
+def run_settings(pilot=False):
+    """Fixed diagnostic and production presets; both permit only one attempt."""
+    return dict(duration=2 if pilot else 12, scenes=1 if pilot else 3, fps=24,
+                attempts=1, run_name="auto:RuntimePilot" if pilot else "auto:NightRun",
+                motion_profile="prompt_only")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=Path, help="jobs.json from successful cloud canary")
     parser.add_argument("--portable", type=Path)
+    parser.add_argument("--pilot", action="store_true", help="Prepare one 2-second LTX 2.3 scene, no submission")
     args = parser.parse_args()
     if args.jobs:
         jobs = args.jobs.resolve()
@@ -80,25 +88,25 @@ def main():
     bridge = packages / "ComfyUI_AudioAnalyze_RenderBridge"
     adapter = identify_adapter(bridge)
     print(f"Recognized adapter: {adapter}", flush=True)
-    run = jobs.parent / ("night_preflight_" + uuid.uuid4().hex[:8])
+    preset = run_settings(args.pilot)
+    run = jobs.parent / (("pilot_preflight_" if args.pilot else "night_preflight_") + uuid.uuid4().hex[:8])
     run.mkdir()
     gpu_receipt=run/"gpu_runtime.json"
     print("Checking actual embedded PyTorch/CUDA runtime and tiny GPU computation (no render).",flush=True)
     run_gpu_gate(embedded,comfy,gpu_receipt)
     soundtrack = run / "local_soundtrack.wav"
-    make_excerpt(ffmpeg_path(), Path(record["source_audio"]), soundtrack, record["source_start"], 12)
+    make_excerpt(ffmpeg_path(), Path(record["source_audio"]), soundtrack, record["source_start"], preset["duration"])
     template = ROOT / "comfy/workflows/GTRG ASMO Final LTX 2.3 Native Local Version 1.4 API.json"
     graph = json.loads(template.read_text(encoding="utf-8-sig"))
     inputs, = [n["inputs"] for n in graph.values() if n["class_type"] == "AAOInputs"]
     inputs.update(audio_path=str(soundtrack), seed_paths=str(image), repo_path=str(ROOT),
                   python_path=sys.executable, lyrics_path="")
     settings, = [n["inputs"] for n in graph.values() if n["class_type"] == "AAOContinuous"]
-    settings.update(duration=12, scenes=3, fps=24, attempts=1, run_name="auto:NightRun",
-                    motion_profile="prompt_only")
+    settings.update(preset)
     operator = run / "local_night_api.json"
     write(operator, graph)
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
-    print("Checking installed ComfyUI graph and all three scene frame/audio intervals (CPU only).", flush=True)
+    print("Checking installed ComfyUI graph and requested scene frame/audio intervals (CPU only).", flush=True)
     subprocess.run([str(embedded), str(ROOT / "comfy/phase4/check_runtime.py"), str(comfy),
                     str(packages), str(operator)], cwd=ROOT, env=env, check=True)
     print("Checking checkpoint, anchor, resume and synthetic export contracts (CPU only).", flush=True)
@@ -115,7 +123,8 @@ def main():
     hashes = {"graph_sha256": digest(operator), "soundtrack_sha256": digest(soundtrack),
               "seed_sha256": digest(image)}
     capture_preparation(ROOT, run, phase="local_cpu_preflight_passed", model=settings["model"],
-                        parameters={"seconds": settings["duration"], "fps": settings["fps"],
+                        parameters={"purpose": "runtime_pilot" if args.pilot else "continuation",
+                                    "seconds": settings["duration"], "fps": settings["fps"],
                                     "scenes": settings["scenes"], "attempts": settings["attempts"],
                                     "motion_profile": settings["motion_profile"]},
                         adapter={"profile": adapter, "verified_source_files": adapter_fingerprints(ROOT, bridge, adapter)},

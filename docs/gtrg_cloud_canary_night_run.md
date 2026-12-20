@@ -40,6 +40,11 @@ Missing dependencies fail preflight. The generated graph and pass receipt
 are local only; no prompt is submitted. It uses the existing validated
 LTX 2.3 prompt-only recipe, not the unverified local 2.5 continuation graph.
 
+For a shorter first model check, add `--pilot` to the preflight command.
+This prepares a single two-second scene (48 retained frames, one attempt)
+instead of twelve seconds; no render is automatically submitted. Full three-
+scene preparation remains the default.
+
 If the test passes and clips are satisfactory, run the printed guarded
 submission command only after operator approval and with the intended ComfyUI
 server idle. Do not manually queue the editor workflow or send the graph to
