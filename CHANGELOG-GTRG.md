@@ -3,6 +3,12 @@
 Gospel Twerk Reel Generator — independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.14.0-alpha.3 — 2026-12-20
+
+- Mandatory isolated Windows NVIDIA runtime preflight for the local night preparation and guarded submission, including architecture compatibility, resource diagnostics and tiny synchronized CUDA arithmetic.
+- Guarded submission validates prepared input and adapter fingerprints, runtime identity and idle queue, and records a write-once attempt marker before POST. No automatic retry.
+- Native GPU crash handling is unit-tested with simulated subprocess failures; actual workstation GPU compatibility and manual ComfyUI workflow enforcement remain unverified. ASMO unchanged.
+
 ## 0.14.0-alpha.2 — 2026-12-20
 
 - New cloud canary and local CPU preflight preparations record both declared component versions, actual Git checkout identity/dirty status if available, requested model, preparation parameters and artifact/source hashes in a separate write-once sidecar.

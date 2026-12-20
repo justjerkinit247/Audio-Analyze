@@ -1,4 +1,4 @@
-"""Prepare and CPU-check a 3-scene local continuation run; never submit a render."""
+"""Prepare and check a 3-scene local continuation run; never submit a render."""
 import argparse
 import json
 import os
@@ -9,6 +9,7 @@ import uuid
 
 from gtrg_ltx_cloud_canary import ROOT, digest, ffmpeg_path, make_excerpt, write
 from gtrg_run_provenance import adapter_fingerprints, capture_preparation, declared_comfy_version
+from gtrg_gpu_runtime import run_gpu_gate
 
 
 def locate_portable():
@@ -81,6 +82,9 @@ def main():
     print(f"Recognized adapter: {adapter}", flush=True)
     run = jobs.parent / ("night_preflight_" + uuid.uuid4().hex[:8])
     run.mkdir()
+    gpu_receipt=run/"gpu_runtime.json"
+    print("Checking actual embedded PyTorch/CUDA runtime and tiny GPU computation (no render).",flush=True)
+    run_gpu_gate(embedded,comfy,gpu_receipt)
     soundtrack = run / "local_soundtrack.wav"
     make_excerpt(ffmpeg_path(), Path(record["source_audio"]), soundtrack, record["source_start"], 12)
     template = ROOT / "comfy/workflows/GTRG ASMO Final LTX 2.3 Native Local Version 1.4 API.json"
@@ -116,9 +120,10 @@ def main():
                                     "motion_profile": settings["motion_profile"]},
                         adapter={"profile": adapter, "verified_source_files": adapter_fingerprints(ROOT, bridge, adapter)},
                         comfy_version=declared_comfy_version(comfy), artifacts=hashes)
-    write(run/"preflight_pass.json", {"status":"passed","adapter":adapter, **hashes})
+    write(run/"preflight_pass.json", {"status":"passed","adapter":adapter,
+                                      "gpu_runtime_sha256":digest(gpu_receipt), **hashes})
     print(f"Preflight complete. No render submitted. Prepared API graph: {operator}", flush=True)
-    print("Use the editor workflow with the same soundtrack, seed, project Python, 12s total, 3 scenes, 24 FPS, 1 attempt.")
+    print(f'Submit through the guarded command only: python scripts/gtrg_local_night_submit.py --prepared "{run}" --live')
     print(f"Soundtrack: {soundtrack}\nSeed: {image}\nProject Python: {sys.executable}")
 
 

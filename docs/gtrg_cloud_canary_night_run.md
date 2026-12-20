@@ -31,7 +31,8 @@ python scripts/gtrg_local_night_preflight.py
 The latest cloud canary must be complete and intact. Optional --jobs selects a
 specific jobs.json, --portable specifies a nonstandard portable installation.
 This creates a 12-second soundtrack from the same source offset, prepares
-three four-second scenes at 24 fps with one attempt each, verifies installed
+three four-second scenes at 24 fps with one attempt each, runs the mandatory
+[isolated GPU runtime gate](gtrg_gpu_runtime_gate.md), verifies installed
 Phase 4 adapter file hashes, checks the actual operator and child graph and
 all 288 output frames/audio slices with embedded ComfyUI Python on CPU,
 then runs continuation/checkpoint/anchor/synthetic-export tests on CPU.
@@ -39,10 +40,10 @@ Missing dependencies fail preflight. The generated graph and pass receipt
 are local only; no prompt is submitted. It uses the existing validated
 LTX 2.3 prompt-only recipe, not the unverified local 2.5 continuation graph.
 
-If the test passes and clips are satisfactory, load the 1.4 editor workflow
-and use the printed paths/settings, then Run once with ComfyUI open.
-Alternatively submit the prepared API graph to the local ComfyUI server after
-operator approval. Preserve the status.json and accepted checkpoints. Do not
+If the test passes and clips are satisfactory, run the printed guarded
+submission command only after operator approval and with the intended ComfyUI
+server idle. Do not manually queue the editor workflow or send the graph to
+/prompt to bypass the gate. Old CPU-only receipts are no longer accepted. Preserve the status.json and accepted checkpoints. Do not
 change the repository or adapter during the run. A rejected scene stops
 the run rather than retrying. A successful export is continuous.mp4.
 
