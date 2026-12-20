@@ -3,7 +3,7 @@
   "baseline_source_commit": "18d8667639df9fb437741e71a0fe92e45e66a19a",
   "components": {
     "gtrg": {
-      "version": "0.14.0-alpha.1",
+      "version": "0.14.0-alpha.2",
       "changelog": "CHANGELOG-GTRG.md"
     },
     "asmo": {
