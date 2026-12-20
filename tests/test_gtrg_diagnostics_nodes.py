@@ -1,0 +1,142 @@
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import types
+from unittest.mock import patch
+
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def setup_env(tmp_path, monkeypatch):
+    root = tmp_path / "output"
+    monkeypatch["server"] = types.SimpleNamespace(PromptServer=type("PromptServer", (), {}))
+    monkeypatch["folder_paths"] = types.SimpleNamespace(get_output_directory=lambda: str(root), base_path=str(tmp_path))
+    nodes = load(ROOT / "comfy/custom_nodes/ComfyUI_GTRG_Diagnostics/__init__.py", "diagnostics_test")
+    run = root / "ASMO_1_4" / "pilot-01"
+    run.mkdir(parents=True)
+    (run / "manifest.json").write_text("{}")
+    repo = tmp_path / "repo"
+    (repo / "src/audio_analyze").mkdir(parents=True)
+    return nodes, run, {"repo": str(repo), "python": sys.executable}
+
+
+
+class DiagnosticsTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp_path = Path(temp.name)
+        mocked = patch.dict(sys.modules)
+        mocked.start()
+        self.addCleanup(mocked.stop)
+        self.env = setup_env(self.tmp_path, sys.modules)
+
+    def test_status_pending_and_link(self):
+        n, run, _ = self.env
+        got = n.GTRGRunStatus().execute("", str(run / "status.json"))
+        assert got["result"][0]["status"]["state"] == "pending"
+        assert got["ui"]["gtrg_run"] == ["pilot-01"]
+        (run / "status.json").write_text('{"state":"rendering","completed_scenes":1}')
+        assert "rendering" in n.GTRGRunStatus().execute("pilot-01")["ui"]["text"][0]
+
+
+    def test_status_rejects_invalid(self):
+        for name in ["../outside", "bad/name", "missing", "a"*65]:
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.env[0].GTRGRunStatus().execute(name)
+
+
+    def test_status_rejects_wrong_file(self):
+        n, run, _ = self.env
+        with self.assertRaises(ValueError):
+            n.GTRGRunStatus().execute("", str(run / "manifest.json"))
+        with self.assertRaises(ValueError):
+            n.GTRGRunStatus().execute("wrong", str(run / "status.json"))
+
+
+    def test_verified_export_and_corruption(self):
+        n, run, _ = self.env
+        video = run / "continuous-draft.mp4"
+        video.write_bytes(b"test")
+        (run / "status.json").write_text(json.dumps({"state":"complete_draft","export":{
+            "path":str(video), "sha256": hashlib.sha256(b"test").hexdigest()}}))
+        assert n._verified_video(n._snapshot("pilot-01")) == video
+        video.write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError, "hash"):
+            n._verified_video(n._snapshot("pilot-01"))
+
+
+    def test_gate_preserves_config_and_stops(self):
+        n, _, config = self.env
+        def run(args, repo, directory, label, timeout):
+            if label == "gpu_wrapper":
+                (directory / "gpu.json").write_text('{"status":"passed"}')
+        with patch.object(n, "_run", side_effect=run) as mock:
+            assert n.GTRGDependencyGate().execute(config)["result"][0] is config
+            assert [c.args[3] for c in mock.call_args_list] == ["ollama","gpu_wrapper"]
+        with patch.object(n, "_run", side_effect=RuntimeError("unavailable")) as mock:
+            with self.assertRaises(RuntimeError):
+                n.GTRGDependencyGate().execute(config)
+            assert mock.call_count == 1
+
+
+    def test_disabled_and_pending_do_not_inspect(self):
+        n, _, config = self.env
+        with patch.object(n, "_run") as mock:
+            assert n.ASMOBodyMotionObserver().execute(config,False,"","","bad","")["result"] == ("",)
+            assert n.ASMOCumulativeEvaluator().execute(config,False,"","bad","bad")["result"] == ("",)
+            assert n.ASMOBodyMotionObserver().execute(config,True,"","","","", n._snapshot("pilot-01"))["result"] == ("",)
+            mock.assert_not_called()
+
+
+    def test_explicit_cpu_calls(self):
+        n, run, config = self.env
+        f = run / "fixture"; f.write_bytes(b"fixture")
+        def call(args, repo, directory, label, timeout):
+            Path(args[-1]).write_text('{"decision":"hold"}')
+        with patch.object(n, "_run", side_effect=call) as mock:
+            out = n.ASMOBodyMotionObserver().execute(config,True,sys.executable,str(f),str(f),"")
+            assert Path(out["result"][0]).is_file()
+            assert "audio_analyze.asmo_body_motion" in mock.call_args.args[0]
+            out = n.ASMOCumulativeEvaluator().execute(config,True,sys.executable,str(f),str(f))
+            assert "hold" in out["ui"]["text"][0]
+            assert "compare" in mock.call_args.args[0]
+
+
+    def test_editor_wiring(self):
+        n, _, _ = self.env
+        workflow = json.loads(next((ROOT/"comfy/workflows").glob("*Final LTX 2.3 Native Local Version 1.4.json")).read_text())
+        nodes = {x["id"]:x for x in workflow["nodes"]}
+        assert set(x["type"] for x in nodes.values()) == set(n.NODE_CLASS_MAPPINGS) | {"AAOInputs","AAOContinuous"}
+        for ident, src, slot, dst, inp, typ in workflow["links"]:
+            assert nodes[src]["outputs"][slot]["type"] == nodes[dst]["inputs"][inp]["type"] == typ
+            assert ident in nodes[src]["outputs"][slot]["links"]
+            assert nodes[dst]["inputs"][inp]["link"] == ident
+        for i in (5,6):
+            assert nodes[i]["widgets_values"][0] is False
+        assert nodes[2]["widgets_values"] == ["ltx-2.3-22b-dev-fp8.safetensors",4,24,2,1,"phase4-preview"]
+
+
+    def test_installer_idempotent_and_non_overwriting(self):
+        installer = load(ROOT/"scripts/install_gtrg_diagnostics.py","install_diagnostics_test")
+        comfy = self.tmp_path/"ComfyUI"; (comfy/"custom_nodes").mkdir(parents=True)
+        (comfy/"main.py").touch()
+        package, workflow = installer.install(self.tmp_path)
+        assert installer.install(self.tmp_path) == (package, workflow)
+        assert workflow.is_file()
+        (package/"__init__.py").write_text("local change")
+        with self.assertRaisesRegex(ValueError, "differ"):
+            installer.install(self.tmp_path)
+        assert (package/"__init__.py").read_text() == "local change"
