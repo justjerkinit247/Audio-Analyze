@@ -66,13 +66,17 @@ async def check(comfy_path, packages, api, overrides=None):
     from comfy_extras.nodes_audio import load
     from unittest.mock import patch
     sound, rate = load(config["audio"])
-    windows = graph_module.request_clock(graph_module.LTX,4,2,24,rate)
+    settings = operator[0]
+    fps = settings["fps"]
+    windows = graph_module.request_clock(settings["model"],settings["duration"],settings["scenes"],fps,rate)
+    if sound.shape[-1] < windows[-1]["audio_end"]:
+        raise ValueError("Source audio is shorter than the requested multi-scene run")
     finish = registered["AAOFinishScene"]()
     finish_module = sys.modules[type(finish).__module__]
     for w in windows:
-        meta = dict(fps=24,rate=rate,window=w)
+        meta = dict(fps=fps,rate=rate,window=w)
         scene = dict(phase4=meta,source_audio_path=config["audio"])
-        context = dict(plan=dict(phase4=meta),clip_index=1,fps=24)
+        context = dict(plan=dict(phase4=meta),clip_index=1,fps=fps)
         batch = torch.arange(w["generated"])[:,None,None,None].expand(-1,2,2,3)
         with patch.object(finish_module,"checked_scene",return_value=scene):
             frames,audio,_,_ = finish.execute(batch,context)
@@ -81,7 +85,7 @@ async def check(comfy_path, packages, api, overrides=None):
         assert torch.equal(frames,again) and len(frames)==w["count"]
         assert frames[-1,0,0,0].item()==w["leading"]+w["count"]-1
         assert torch.equal(audio["waveform"][0],sound[:,w["audio_start"]:w["audio_end"]])
-    print("Both native FinishScene passes preserve all 96 requested frames and match original decoded audio sample-for-sample")
+    print(f"Both native FinishScene passes preserve all {windows[-1]['end']} requested frames over {len(windows)} scenes and match original decoded audio sample-for-sample")
 
 
 if __name__ == "__main__":
@@ -96,3 +100,4 @@ if __name__ == "__main__":
                  ("audio_path","seed_paths","repo_path","python_path","lyrics_path")}
     asyncio.run(check(args.comfy_path.resolve(),args.packages_path.resolve(),
                       args.api_path.resolve(),overrides))
+
