@@ -4,6 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 
 def operator_graph(api, overrides=None):
@@ -18,6 +19,13 @@ def operator_graph(api, overrides=None):
     return parent
 
 
+def ensure_offline_routes(prompt_server_class, route_factory):
+    """Support import-time route registration without starting a real server."""
+    if getattr(prompt_server_class, "instance", None) is None:
+        prompt_server_class.instance = SimpleNamespace(routes=route_factory())
+    return prompt_server_class.instance
+
+
 async def check(comfy_path, packages, api, overrides=None):
     parent = operator_graph(api, overrides)
     sys.path.insert(0,str(comfy_path))
@@ -27,6 +35,12 @@ async def check(comfy_path, packages, api, overrides=None):
     import nodes
     import execution
     from comfy_execution.graph import DynamicPrompt
+    from server import PromptServer
+    from aiohttp import web
+    # ComfyUI normally creates PromptServer before importing custom nodes.
+    # This offline check needs only a route table; never bind ports, launch a
+    # queue worker, or construct a second server/asset database.
+    ensure_offline_routes(PromptServer, web.RouteTableDef)
     for name in ("nodes_custom_sampler","nodes_lt","nodes_lt_audio","nodes_video"):
         assert await nodes.load_custom_node(str(comfy_path/"comfy_extras"/(name+".py")))
     for name in ("ComfyUI_AudioAnalyze_Orchestration","ComfyUI_AudioAnalyze_RenderBridge"):
