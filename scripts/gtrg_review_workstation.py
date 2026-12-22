@@ -61,7 +61,7 @@ def review(portable, workflow_name=installer.TARGET, root=installer.ROOT):
         source = next(n for n in converted["nodes"] if n["id"] == 15)["widgets_values_named"]
         # Report presence, not the private media or workstation paths.
         checks["source_settings_present"] = {
-            key: bool(str(source.get(key, "")).strip())
+            key: isinstance(source.get(key), str) and bool(source[key].strip())
             for key in ("audio_path", "seed_paths", "lyrics_path", "repo_path", "python_path")
         }
         for key in ("audio_path", "seed_paths", "repo_path", "python_path"):

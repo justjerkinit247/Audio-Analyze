@@ -83,6 +83,18 @@ class WorkstationReviewTests(unittest.TestCase):
             installer.install(self.portable, apply=True)
         self.assertEqual(before, self.snapshot())
 
+    def test_missing_and_non_string_source_settings_block_review(self):
+        document = json.loads(self.workflow.read_text())
+        node = next(n for n in document["nodes"] if n["id"] == 15)
+        settings = node["widgets_values_named"]
+        settings.update(audio_path=None, seed_paths=[], repo_path=False, python_path="   ")
+        self.workflow.write_text(json.dumps(document))
+        report = review(self.portable)
+        self.assertEqual(report["status"], "blocked")
+        for key in ("audio_path", "seed_paths", "repo_path", "python_path"):
+            self.assertFalse(report["checks"]["source_settings_present"][key])
+            self.assertIn("Source setting requires local confirmation: " + key, report["blockers"])
+
     def test_workflow_path_traversal_rejected(self):
         with self.assertRaises(ValueError):
             review(self.portable, "../other.json")
