@@ -36,6 +36,32 @@ HASHES={
 
 def sha(data): return hashlib.sha256(data).hexdigest()
 
+
+def adapter_inventory(bridge):
+    """Read-only exact recovered-source inventory; report every discrepancy."""
+    results = {}
+    for name, expected in HASHES.items():
+        path = bridge / name
+        try:
+            actual = sha(path.read_bytes())
+        except FileNotFoundError:
+            results[name] = {"status": "missing", "expected": expected}
+            continue
+        except OSError:
+            results[name] = {"status": "unreadable", "expected": expected}
+            continue
+        status = "match" if actual == expected else "mismatch"
+        if name == "phase4/continuation.py" and actual == PATCHED:
+            status = "already_patched"
+        results[name] = {"status": status, "expected": expected, "actual": actual}
+    expected_phase = {name for name in HASHES if name.startswith("phase4/")}
+    for path in (bridge / "phase4").glob("*"):
+        if path.is_file() and path.suffix in (".py", ".json"):
+            name = path.relative_to(bridge).as_posix()
+            if name not in expected_phase:
+                results[name] = {"status": "unexpected"}
+    return results
+
 def apply_patch(source, patch):
     if sha(source)!=HASHES["phase4/continuation.py"]:
         raise ValueError("Unknown continuation source")
@@ -104,9 +130,11 @@ def install(portable, workflow_name=TARGET, *, apply=False, root=ROOT):
     workflow=comfy/"user/default/workflows"/workflow_name
     adapter=bridge/"phase4/continuation.py"
     server_closed()
-    for name, expected in HASHES.items():
-        if sha((bridge/name).read_bytes())!=expected:
-            raise ValueError("Unrecognized installed adapter file: "+name)
+    differences = [name + " (" + item["status"] + ")"
+                   for name, item in adapter_inventory(bridge).items()
+                   if item["status"] != "match"]
+    if differences:
+        raise ValueError("Unrecognized installed adapter file(s): " + ", ".join(differences))
     original=adapter.read_bytes()
     old=workflow.read_bytes()
     updated=apply_patch(original,(root/"comfy/phase4/ltx25-full-canvas-recovery.patch").read_text())

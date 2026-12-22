@@ -48,11 +48,19 @@ memory and refuses unknown files. It does not modify files or launch ComfyUI.
 
 ```powershell
 $portable = "$env:USERPROFILE\Downloads\ComfyUI-Setup\ComfyUI_windows_portable"
-& $py scripts/install_gtrg_ltx25_canvas.py --portable $portable
+# Collect every mismatch in one report, without changing anything:
+& $py -B scripts/gtrg_review_workstation.py --portable $portable
+# Only after the report is clear, run the existing guarded dry run:
+& $py -B scripts/install_gtrg_ltx25_canvas.py --portable $portable
 ```
 
-If it refuses a hash or workflow, keep the installed files and capture the
-error. Reconcile source with the exact recovered snapshot; do not bypass
+The read-only report distinguishes exact matches, missing/changed files,
+unexpected phase modules and an already-applied patch; it does not permit
+any of them to bypass installer checks. Source-setting presence is not a
+file-existence or media-validity check. The report contains hashes and
+status, not source path values. A listening port is a blocker, not proof
+of an active render. If either command refuses a hash or workflow, keep
+the installed files and capture the error. Reconcile source with the exact recovered snapshot; do not bypass
 the hash check or stack the readiness-only and combined LTX 2.5 patches.
 Do not change the adapter fingerprint allowlist automatically.
 
@@ -67,8 +75,13 @@ overwriting existing files.
 In a reviewed test environment, launch ComfyUI normally. Load the candidate
 canvas, confirm all expected nodes register, and use the frontend's API
 format export (not the normal workflow JSON). Do not press Queue/Run.
-Use the original known local audio/seed/project paths; leave both ASMO
-observation and cumulative evaluation disabled for this initial review.
+Use the original known local audio/seed paths and verified project Python.
+The AAOInputs repository setting must point to the reviewed code actually
+intended to run (the review worktree for isolated validation, or the
+canonical checkout after its explicit reconciliation). Merely fetching
+the branch does not update an existing saved workflow's repo setting.
+Leave both ASMO observation and cumulative evaluation disabled for this
+initial review.
 
 Save the API export to an agreed local path. From the review worktree:
 

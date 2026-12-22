@@ -12,6 +12,10 @@ on:
       - 'tests/test_gtrg_live_api_review.py'
       - 'scripts/gtrg_integrate_ltx25_canvas.py'
       - 'scripts/gtrg_review_live_api.py'
+      - 'scripts/gtrg_review_workstation.py'
+      - 'scripts/install_gtrg_ltx25_canvas.py'
+      - 'tests/test_gtrg_review_workstation.py'
+      - 'tests/test_install_gtrg_ltx25_canvas.py'
       - 'scripts/Setup-New-PC.ps1'
       - '.github/workflows/gtrg-phase4-cpu.yml'
   pull_request:
@@ -24,6 +28,10 @@ on:
       - 'tests/test_gtrg_live_api_review.py'
       - 'scripts/gtrg_integrate_ltx25_canvas.py'
       - 'scripts/gtrg_review_live_api.py'
+      - 'scripts/gtrg_review_workstation.py'
+      - 'scripts/install_gtrg_ltx25_canvas.py'
+      - 'tests/test_gtrg_review_workstation.py'
+      - 'tests/test_install_gtrg_ltx25_canvas.py'
       - 'scripts/Setup-New-PC.ps1'
       - '.github/workflows/gtrg-phase4-cpu.yml'
   workflow_dispatch:
@@ -48,6 +56,10 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_phase4_continuation.py -v
           python -m unittest discover -s tests -p test_gtrg_live_api_review.py -v
+          python -m unittest discover -s tests -p test_gtrg_review_workstation.py -v
+          python -m unittest discover -s tests -p test_install_gtrg_ltx25_canvas.py -v
+          python -m unittest discover -s tests -p test_gtrg_full_canvas_capture.py -v
+          python -m unittest discover -s tests -p test_gtrg_ltx25_full_canvas.py -v
 
   media:
     runs-on: ubuntu-latest
