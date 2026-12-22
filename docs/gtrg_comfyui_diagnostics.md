@@ -75,12 +75,23 @@ must match the original child graph; invalid gate wiring is rejected. The
 structural API projection is not a live browser API export or GPU test. It
 does not prove the original motion trajectory's real quality or timing.
 
-LTX 2.5 still uses the existing dedicated coordinator route; full canvas
-capture currently rejects LTX 2.5. The restored graph uses the 2.3 canvas and
-its connected trajectory controls; its `prompt_only` protocol value here
-selects the legacy canvas capture route, not the absence of the visible
-trajectory guide. Do not switch it to LTX 2.5 or a dedicated guide profile
-without implementing and validating renderer-specific dispatch. The older
+The unpatched recovered adapter still rejects a connected LTX 2.5 canvas.
+The restored 2.3 graph retains its connected trajectory controls; its
+`prompt_only` protocol value selects legacy canvas capture, not the absence
+of a visible trajectory guide. The separate LTX 2.5 conversion and combined
+review-only patch are documented in [the full-canvas integration](gtrg_ltx25_full_canvas.md).
+Do not switch renderers by editing the controller alone. The older
 57-node workflow contains an additional separate renderer/feedback branch:
 it is not blindly attached, because that would duplicate execution. Cumulative
 evaluation requires controlled and calibrated evidence; it remains explicit.
+
+### Legacy API versus restored editor
+
+The existing `GTRG ASMO Final LTX 2.3 Native Local Version 1.4 API.json`
+is the two-node coordinator interface, not a browser export of the restored
+41-node editor. Its historical editor is retained as a sanitized CPU test fixture
+from commit `558b2143`; the existing API and recipe tests remain strict.
+The restored graph is checked independently, including its readiness edge and
+all serialized links in the structural projection. A real browser export and
+registered node check are still required before a render. See the
+[workstation handoff](gtrg_pr121_workstation_handoff.md).

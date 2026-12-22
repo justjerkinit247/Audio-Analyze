@@ -7,6 +7,11 @@ on:
       - 'comfy/phase4/**'
       - 'comfy/workflows/**'
       - 'tests/test_phase4_continuation.py'
+      - 'tests/fixtures/phase4_legacy_two_node_editor.json'
+      - 'tests/test_gtrg_full_canvas_capture.py'
+      - 'tests/test_gtrg_live_api_review.py'
+      - 'scripts/gtrg_integrate_ltx25_canvas.py'
+      - 'scripts/gtrg_review_live_api.py'
       - 'scripts/Setup-New-PC.ps1'
       - '.github/workflows/gtrg-phase4-cpu.yml'
   pull_request:
@@ -14,6 +19,11 @@ on:
       - 'comfy/phase4/**'
       - 'comfy/workflows/**'
       - 'tests/test_phase4_continuation.py'
+      - 'tests/fixtures/phase4_legacy_two_node_editor.json'
+      - 'tests/test_gtrg_full_canvas_capture.py'
+      - 'tests/test_gtrg_live_api_review.py'
+      - 'scripts/gtrg_integrate_ltx25_canvas.py'
+      - 'scripts/gtrg_review_live_api.py'
       - 'scripts/Setup-New-PC.ps1'
       - '.github/workflows/gtrg-phase4-cpu.yml'
   workflow_dispatch:
@@ -32,10 +42,12 @@ jobs:
           python-version: '3.11'
       - name: Compile Phase 4 and validate workflow JSON
         run: |
-          python -m compileall -q comfy/phase4 tests/test_phase4_continuation.py
+          python -m compileall -q comfy/phase4 tests/test_phase4_continuation.py scripts/gtrg_review_live_api.py tests/test_gtrg_live_api_review.py
           python -m json.tool comfy/phase4/native_recipe.json > /dev/null
       - name: Run CPU-only contract and integrity tests
-        run: python -m unittest discover -s tests -p test_phase4_continuation.py -v
+        run: |
+          python -m unittest discover -s tests -p test_phase4_continuation.py -v
+          python -m unittest discover -s tests -p test_gtrg_live_api_review.py -v
 
   media:
     runs-on: ubuntu-latest

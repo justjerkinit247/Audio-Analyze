@@ -61,7 +61,7 @@ Return ONLY the rich visual description as plain descriptive prose. Begin direct
 Do not return any section label, heading, bullet list, code fence, character count, note, introduction, conclusion, or request for feedback.
 Never output bracketed control labels or other prompt sections.
 
-Your response will be inserted into a Python-owned final LTX prompt envelope VERBATIM. Python will preserve your descriptive wording and reject invalid content.
+Your descriptive prose will be inserted into a Python-owned final LTX prompt envelope. Python preserves the prose, can remove a single accidentally echoed leading visual-section label, and rejects other control labels or invalid content. Do not emit the label.
 
 HARD CHARACTER LIMIT: {description_max_chars} Unicode characters total, including spaces and line breaks.
 TARGET: use as much of the available allowance as naturally useful, but never exceed {description_max_chars} characters.

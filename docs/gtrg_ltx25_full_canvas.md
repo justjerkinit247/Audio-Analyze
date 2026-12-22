@@ -52,3 +52,10 @@ from the restored source via the converter's two path arguments; it refuses
 overwriting the destination. No server or GPU is started by the converter.
 
 Upstream loader implementation: https://github.com/city96/ComfyUI-GGUF/blob/main/nodes.py
+
+## Workstation review
+
+The guarded installer defaults to a no-write dry run. The combined patch is
+not an approved installation, and adapter allowlist changes are not implicit.
+Use the [PR 121 workstation handoff](gtrg_pr121_workstation_handoff.md)
+for the exact local review order and the read-only exported API checker.
