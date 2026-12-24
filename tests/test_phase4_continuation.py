@@ -15,10 +15,13 @@ from phase4 import continuation
 
 
 class ClockTests(unittest.TestCase):
-    def test_operator_canvas_matches_api_and_executed_scene_recipe(self):
+    def test_legacy_two_node_editor_matches_api_and_executed_scene_recipe(self):
         directory = Path(__file__).resolve().parents[1]/"comfy"/"workflows"
         prefix = "GTRG ASMO Final LTX 2.3 Native Local Version 1.4"
-        editor = json.loads((directory/(prefix+".json")).read_text(encoding="utf-8"))
+        # This API is the historical two-node coordinator, not a browser export
+        # of the restored production canvas. Preserve its exact legacy contract.
+        fixture = Path(__file__).resolve().parent/"fixtures"/"phase4_legacy_two_node_editor.json"
+        editor = json.loads(fixture.read_text(encoding="utf-8"))
         api = json.loads((directory/(prefix+" API.json")).read_text(encoding="utf-8"))
         by_id = {n["id"]:n for n in editor["nodes"]}
         self.assertEqual({str(k) for k in by_id},set(api))
@@ -55,6 +58,27 @@ class ClockTests(unittest.TestCase):
             for value in node["inputs"].values():
                 if isinstance(value,list):
                     self.assertIn(value[0],child)
+
+    def test_restored_operator_canvas_is_distinct_from_legacy_api(self):
+        import test_gtrg_full_canvas_capture as full
+        editor = full.workflow()
+        projected = full.projection(editor)
+        self.assertEqual(len(editor["nodes"]), 41)
+        self.assertEqual(len(editor["links"]), 67)
+        self.assertEqual(len(projected), 40)
+        self.assertNotIn("5070", projected)  # frontend-only telemetry
+        controllers = [k for k, n in projected.items() if n["class_type"] == "AAOContinuous"]
+        self.assertEqual(controllers, ["31"])
+        self.assertEqual(projected["31"]["inputs"]["inputs"], ["5066", 0])
+        self.assertEqual(projected["5066"]["inputs"]["inputs"], ["15", 0])
+        self.assertEqual(projected["27"]["inputs"]["inputs"], ["15", 0])
+        self.assertEqual(projected["31"]["inputs"]["attempts"], 1)
+        for ident, origin, slot, target, port, _ in editor["links"]:
+            node = next(n for n in editor["nodes"] if n["id"] == target)
+            self.assertEqual(node["inputs"][port]["link"], ident)
+            self.assertEqual(projected[str(target)]["inputs"][node["inputs"][port]["name"]],
+                             [str(origin), slot])
+        # A structural projection is not a certified live API export.
 
     def test_boundaries(self):
         fps = Fraction(24000,1001)

@@ -119,14 +119,15 @@ class DiagnosticsTests(unittest.TestCase):
         n, _, _ = self.env
         workflow = json.loads(next((ROOT/"comfy/workflows").glob("*Final LTX 2.3 Native Local Version 1.4.json")).read_text())
         nodes = {x["id"]:x for x in workflow["nodes"]}
-        assert set(x["type"] for x in nodes.values()) == set(n.NODE_CLASS_MAPPINGS) | {"AAOInputs","AAOContinuous"}
+        assert set(n.NODE_CLASS_MAPPINGS) | {"AAOInputs","AAOContinuous"} <= set(x["type"] for x in nodes.values())
         for ident, src, slot, dst, inp, typ in workflow["links"]:
-            assert nodes[src]["outputs"][slot]["type"] == nodes[dst]["inputs"][inp]["type"] == typ
+            assert nodes[src]["outputs"][slot]["type"] == typ
+            assert typ in nodes[dst]["inputs"][inp]["type"].split(",")
             assert ident in nodes[src]["outputs"][slot]["links"]
             assert nodes[dst]["inputs"][inp]["link"] == ident
-        for i in (5,6):
+        for i in (5068,5069):
             assert nodes[i]["widgets_values"][0] is False
-        assert nodes[2]["widgets_values"] == ["ltx-2.3-22b-dev-fp8.safetensors",4,24,2,1,"phase4-preview"]
+        assert nodes[31]["widgets_values"] == ["ltx-2.3-22b-dev-fp8.safetensors",4,24,2,1,"auto","","prompt_only"]
 
 
     def test_installer_idempotent_and_non_overwriting(self):

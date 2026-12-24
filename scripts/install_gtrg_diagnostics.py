@@ -3,12 +3,18 @@ import argparse
 import hashlib
 from pathlib import Path
 import shutil
+import socket
+import uuid
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "ComfyUI_GTRG_Diagnostics"
 WORKFLOW = "GTRG ASMO Final LTX 2.3 Native Local Version 1.4.json"
-NEW_NAME = "GTRG ASMO - GTRG 0.14.0-alpha.6 - ASMO 0.6.0-alpha.3.json"
+NEW_NAME = "GTRG ASMO - GTRG 0.14.0-alpha.7 - ASMO 0.6.0-alpha.4.json"
+PREVIOUS = {
+    "__init__.py": "1785baa3989a885ec803c56ca2172853b76dfc8ea61734efa5be2fc184583db8",
+    "web/status.js": "16bc2c6e2f8c5474c2936a752b077d8d88b22dd30ada6cfa1fb055649acb4d9f",
+}
 
 
 def inventory(path):
@@ -16,7 +22,48 @@ def inventory(path):
             for p in path.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
 
 
-def install(portable, repo=ROOT):
+def _previous(path):
+    actual = inventory(path)
+    if actual.keys() != PREVIOUS.keys():
+        return False
+    return all(hashlib.sha256((path/name).read_bytes().replace(b"\r\n",b"\n")).hexdigest() == sha
+               for name,sha in PREVIOUS.items())
+
+
+def _install_package(comfy, source, dest, upgrade):
+    if dest.exists() and inventory(dest) == inventory(source):
+        return
+    if dest.exists() and (not upgrade or not _previous(dest)):
+        raise ValueError(f"Existing diagnostics differ; preserve and reconcile before replacing: {dest}")
+    if dest.exists():
+        # Prevent the supported local server from continuing with stale imported classes.
+        with socket.socket() as sock:
+            sock.settimeout(.5)
+            if sock.connect_ex(("127.0.0.1",8188)) == 0:
+                raise ValueError("Close the idle ComfyUI server before upgrading diagnostics")
+    with tempfile.TemporaryDirectory(dir=comfy) as tmp:
+        stage = Path(tmp) / PACKAGE
+        shutil.copytree(source, stage, ignore=shutil.ignore_patterns("__pycache__"))
+        backup = None
+        if dest.exists():
+            backup = comfy / "user" / "gtrg_node_backups" / (PACKAGE + "-" + uuid.uuid4().hex)
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            dest.rename(backup)
+        try:
+            # Copy into final parent rather than moving a restricted temporary
+            # directory. On Windows, new files inherit custom_nodes permissions.
+            shutil.copytree(stage, dest)
+        except OSError:
+            if dest.exists():
+                shutil.rmtree(dest)
+            if backup is not None:
+                backup.rename(dest)
+            raise
+        if backup is not None:
+            print(f"Preserved prior diagnostics: {backup}")
+
+
+def install(portable, repo=ROOT, *, upgrade=False, nodes_only=False):
     comfy = Path(portable).resolve() / "ComfyUI"
     if not (comfy / "main.py").is_file() or not (comfy / "custom_nodes").is_dir():
         raise ValueError("Supply the existing ComfyUI_windows_portable directory")
@@ -24,15 +71,11 @@ def install(portable, repo=ROOT):
     dest = comfy / "custom_nodes" / PACKAGE
     workflow = repo / "comfy/workflows" / WORKFLOW
     target = comfy / "user/default/workflows" / NEW_NAME
-    if dest.exists() and inventory(dest) != inventory(source):
-        raise ValueError(f"Existing diagnostics differ; preserve and reconcile before replacing: {dest}")
-    if target.exists() and target.read_bytes() != workflow.read_bytes():
+    if not nodes_only and target.exists() and target.read_bytes() != workflow.read_bytes():
         raise ValueError(f"Existing workflow differs; preserve your edits: {target}")
-    if not dest.exists():
-        with tempfile.TemporaryDirectory(dir=comfy) as tmp:
-            stage = Path(tmp) / PACKAGE
-            shutil.copytree(source, stage, ignore=shutil.ignore_patterns("__pycache__"))
-            stage.rename(dest)
+    _install_package(comfy, source, dest, upgrade)
+    if nodes_only:
+        return dest, None
     target.parent.mkdir(parents=True, exist_ok=True)
     if not target.exists():
         with target.open("xb") as out:
@@ -43,9 +86,13 @@ def install(portable, repo=ROOT):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--portable", required=True, type=Path)
+    parser.add_argument("--upgrade", action="store_true", help="Only upgrade the exact prior diagnostics package")
+    parser.add_argument("--nodes-only", action="store_true", help="Do not install or modify any workflow")
     args = parser.parse_args()
     try:
-        package, workflow = install(args.portable)
+        package, workflow = install(args.portable, upgrade=args.upgrade, nodes_only=args.nodes_only)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    print(f"Installed: {package}\nEditor workflow: {workflow}\nNo server started or models changed.")
+    print(f"Installed: {package}")
+    print(f"Editor workflow: {workflow}" if workflow else "Existing workflow files unchanged.")
+    print("No server started or models changed.")

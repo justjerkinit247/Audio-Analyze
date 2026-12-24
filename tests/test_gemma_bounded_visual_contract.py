@@ -93,12 +93,27 @@ def test_short_under_budget_description_is_accepted_unchanged():
     assert result["final_prompt"].startswith("[SUBJECT_LOCK]")
 
 
-def test_visual_response_with_reserved_marker_is_rejected():
-    visual = (
-        f"{SEED_IMAGE_DESCRIPTION_MARKER}\n"
-        "Two foreground performers remain together inside the cathedral."
-    )
+def test_single_leading_visual_heading_is_normalized_once():
+    prose = "Two foreground performers remain together inside the cathedral."
+    client = FakeClient(f"{SEED_IMAGE_DESCRIPTION_MARKER}\n{prose}")
+    result = synthesize_final_ltx_prompt(_item(), client=client, max_attempts=1)
 
+    assert len(client.calls) == 1
+    assert result["seed_description"] == prose
+    assert result["removed_leading_visual_heading"] is True
+    assert result["description_modified_after_generation"] is True
+    assert result["final_prompt"].count(SEED_IMAGE_DESCRIPTION_MARKER) == 1
+    assert result["final_prompt_char_count"] <= 5000
+
+
+@pytest.mark.parametrize("visual", [
+    "Two performers. " + SEED_IMAGE_DESCRIPTION_MARKER,
+    SEED_IMAGE_DESCRIPTION_MARKER + "\n" + SEED_IMAGE_DESCRIPTION_MARKER + "\nTwo performers.",
+    SEED_IMAGE_DESCRIPTION_MARKER + "\nTwo performers.\n[AUDIO_TIMING] invented",
+    "[SUBJECT_LOCK]\nTwo performers.",
+    SEED_IMAGE_DESCRIPTION_MARKER + "suffix",
+])
+def test_visual_response_with_other_or_repeated_reserved_marker_is_rejected(visual):
     with pytest.raises(ValueError, match="forbidden control marker"):
         synthesize_final_ltx_prompt(
             _item(),
