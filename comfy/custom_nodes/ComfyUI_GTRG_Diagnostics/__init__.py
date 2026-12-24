@@ -334,9 +334,30 @@ class ASMOCumulativeEvaluator(_Fresh):
         return _result(str(report), f"Decision: {decision}\n{report}\nNo automatic promotion.")
 
 
+class GTRGClipDuration:
+    CATEGORY = "GTRG/Timing"
+    FUNCTION = "execute"
+    RETURN_TYPES = ("FLOAT", "INT")
+    RETURN_NAMES = ("duration", "fps")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "seconds": ("FLOAT", {"default": 4.0, "min": 0.5, "max": 120.0, "step": 0.1}),
+            "fps": ("INT", {"default": 24, "min": 1, "max": 60}),
+        }}
+
+    def execute(self, seconds, fps):
+        # Preserve requested timeline duration; the coordinator owns model alignment.
+        if not 0.5 <= seconds <= 120 or not 1 <= fps <= 60:
+            raise ValueError("Invalid clip duration or frame rate")
+        return (float(seconds), int(fps))
+
+
 NODE_CLASS_MAPPINGS = {cls.__name__: cls for cls in (
-    GTRGDependencyGate, GTRGRunStatus, ASMOBodyMotionObserver, ASMOCumulativeEvaluator)}
+    GTRGDependencyGate, GTRGRunStatus, ASMOBodyMotionObserver, ASMOCumulativeEvaluator, GTRGClipDuration)}
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "GTRGClipDuration": "GTRG | Clip Duration",
     "GTRGDependencyGate": "GTRG | Dependency Readiness",
     "GTRGRunStatus": "GTRG | Run Status",
     "ASMOBodyMotionObserver": "ASMO | Body Motion Observer (CPU)",
