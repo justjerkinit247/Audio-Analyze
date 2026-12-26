@@ -72,3 +72,27 @@ def test_synthetic_cpu_encode(tmp_path):
     pcm = subprocess.check_output([ffmpeg, "-v", "error", "-i", str(target),
                                    "-map", "0:a", "-f", "s16le", "-ac", "2", "-ar", "48000", "-"])
     assert abs(len(pcm)//4 - 96000) <= 2000
+
+def test_synthetic_v3_performance_priority(tmp_path):
+    ffmpeg = _ffmpeg()
+    base, blue, green = [tmp_path / (name + ".mkv") for name in ("red", "blue", "green")]
+    audio = tmp_path / "master.wav"
+    for path, color in [(base,"red"),(blue,"blue"),(green,"lime")]:
+        subprocess.run([ffmpeg,"-v","error","-f","lavfi","-i",f"color={color}:s=32x32:r=24:d=2",
+                        "-c:v","ffv1",str(path)],check=True)
+    subprocess.run([ffmpeg,"-v","error","-f","lavfi","-i","anullsrc=r=48000:cl=stereo","-t","2",str(audio)],check=True)
+    edit = build_editorial_plan({"path":str(base),"frames":48},
+        [{"path":str(blue),"frames":48},{"path":str(green),"frames":48}],
+        {"audio_path":str(audio),"tap_accent_candidates":[{"time":0.5,"tap_score":1}]},
+        2, overlay_seconds=1, fade_seconds=0, performance_accents=True,
+        accent_seconds=0.5, black_flashes=True)
+    out = tmp_path/"edited.mp4"
+    render_editorial_plan(edit,out,ffmpeg=ffmpeg)
+    raw = subprocess.check_output([ffmpeg,"-v","error","-i",str(out),"-map","0:v","-f","rawvideo","-pix_fmt","rgb24","-"])
+    def pixel(frame):
+        offset = frame*32*32*3+(16*32+16)*3
+        return tuple(raw[offset:offset+3])
+    assert max(pixel(11)) < 20
+    assert pixel(12)[1] > 180
+    assert pixel(24)[2] > 180
+    assert pixel(36)[0] > 180

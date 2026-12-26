@@ -92,8 +92,9 @@ def test_enabled_node_uses_run(tmp_path):
         run = node_module._snapshot(root.name)
         with patch.object(node_module, "_report_dir", return_value=tmp_path):
             output = node_module.GTRGRhythmicEditor().execute(
-                {"repo": str(ROOT)}, True, "", "[]", "", 10, 30, 0, 1, .25, 1, .35, False, run=run)
+                {"repo": str(ROOT)}, True, "", "[]", "", 10, 30, 0, 1, .25, 1, .35, True, run=run, performance_accents=True)
     plan = json.loads(Path(output["result"][0]).read_text())
     assert plan["fps"] == 24 and plan["total_frames"] == 96
     assert len(plan["tracks"]["V2"]) == 2
+    assert any(r["effect"] == "performance_accent" for r in plan["tracks"]["V3"])
 

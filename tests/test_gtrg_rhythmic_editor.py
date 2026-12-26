@@ -87,3 +87,22 @@ def test_dynamic_duration():
                 row["end"] <= plan["total_frames"]
                 for row in track
             )
+
+def test_performance_accents_and_prebeat_gap():
+    clips = OVERLAYS + [{"path":"other.mkv","frames":96}]
+    plan = build_editorial_plan(BASE, clips, MARKERS, 10, performance_accents=True,
+                                black_flashes=True, accent_seconds=0.5)
+    rows = plan["tracks"]["V3"]
+    assert rows[0]["effect"] == "black_flash"
+    assert (rows[0]["start"],rows[0]["end"]) == (23,24)
+    assert rows[1]["effect"] == "performance_accent"
+    assert rows[1]["start"] == 24
+    assert rows[1]["source"] == "other.mkv"
+    assert all(a["end"] <= b["start"] for a,b in zip(rows,rows[1:]))
+
+
+def test_beat_grid_can_add_independent_accents():
+    markers = {**MARKERS, "beat_grid":[{"time":2.0,"percussive_strength":2.0}]}
+    plan = build_editorial_plan(BASE, OVERLAYS, markers, 10,
+                                performance_accents=True, include_beat_grid=True)
+    assert 48 in [r["start"] for r in plan["tracks"]["V3"]]

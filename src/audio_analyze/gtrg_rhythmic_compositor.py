@@ -63,14 +63,13 @@ def build_command(plan, output, ffmpeg):
     graph = [f"[0:v]fps={fps},trim=start_frame={base['source_start']}:end_frame={base['source_end']},settb=1/{fps},setpts=N[base]"]
     current = "base"
     index = 2
-    previous_end = 0
-    if len(tracks["V2"]) > 120:
+    max_inputs = len(tracks["V2"]) + sum(r.get("effect") == "performance_accent" for r in tracks["V3"])
+    if max_inputs > 120:
         raise ValueError("Too many overlay inputs for a single low-memory edit")
-    for row in tracks["V2"]:
+
+    def add_overlay(row):
+        nonlocal current, index, args
         start, end = interval(row, True)
-        if start < previous_end:
-            raise ValueError("Overlapping V2 intervals are not supported")
-        previous_end = end
         length = end-start
         fade_in = _integer(row.get("fade_in_frames", 0), "fade_in_frames")
         fade_out = _integer(row.get("fade_out_frames", 0), "fade_out_frames")
@@ -90,16 +89,29 @@ def build_command(plan, output, ffmpeg):
                      f"enable='gte(t,{start}/{fps})*lt(t,{end}/{fps})'[mix{index}]")
         current = f"mix{index}"
         index += 1
+
+    previous_end = 0
+    for row in tracks["V2"]:
+        start, end = interval(row)
+        if start < previous_end:
+            raise ValueError("Overlapping V2 intervals are not supported")
+        previous_end = end
+        add_overlay(row)
     previous_end = 0
     for i, row in enumerate(tracks["V3"]):
         start, end = interval(row)
-        if row.get("effect") != "black_flash" or start < previous_end:
-            raise ValueError("Unsupported or overlapping V3 effect")
+        if start < previous_end:
+            raise ValueError("Overlapping V3 intervals are not supported")
         previous_end = end
-        label = f"flash{i}"
-        graph.append(f"[{current}]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:"
-                     f"enable='gte(t,{start}/{fps})*lt(t,{end}/{fps})'[{label}]")
-        current = label
+        if row.get("effect") == "performance_accent":
+            add_overlay(row)
+        elif row.get("effect") == "black_flash":
+            label = f"flash{i}"
+            graph.append(f"[{current}]drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:"
+                         f"enable='gte(t,{start}/{fps})*lt(t,{end}/{fps})'[{label}]")
+            current = label
+        else:
+            raise ValueError("Unsupported V3 effect")
     graph.append(f"[{current}]trim=end_frame={total},settb=1/{fps},setpts=N,format=yuv420p[vout]")
     graph.append(f"[1:a]atrim=start={audio_start:.12f}:duration={total/fps:.12f},asetpts=PTS-STARTPTS[aout]")
     return args + ["-filter_complex", ";".join(graph), "-map", "[vout]", "-map", "[aout]",

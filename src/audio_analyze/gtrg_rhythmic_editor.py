@@ -23,12 +23,15 @@ def build_editorial_plan(
     sensitivity=0.35,
     black_flashes=False,
     enabled=True,
+    performance_accents=False,
+    accent_seconds=0.5,
+    include_beat_grid=False,
 ):
     if not isinstance(fps, int) or not 1 <= fps <= 60:
         raise ValueError("Invalid FPS")
     if not 0 <= sensitivity <= 1:
         raise ValueError("Invalid sensitivity")
-    if min(duration, overlay_seconds) <= 0:
+    if min(duration, overlay_seconds, accent_seconds) <= 0:
         raise ValueError("Invalid duration")
     if min(audio_start, fade_seconds) < 0:
         raise ValueError("Invalid timing")
@@ -76,34 +79,24 @@ def build_editorial_plan(
     if not enabled:
         return plan
 
-    candidates = markers.get("tap_accent_candidates") or []
-    score_key = "tap_score"
-
-    if not candidates:
-        candidates = markers.get("beat_grid") or []
-        score_key = "percussive_strength"
-
-    peak = max(
-        (float(c.get(score_key, 0)) for c in candidates),
-        default=0,
-    )
-
+    taps = markers.get("tap_accent_candidates") or []
+    beats = markers.get("beat_grid") or []
+    groups = [(taps, "tap_score")] if taps else []
+    if include_beat_grid or not taps:
+        groups.append((beats, "percussive_strength"))
     cues = {}
-
-    if peak > 0:
-        for cue in candidates:
-            score = float(cue.get(score_key, 0)) / peak
-            relative = float(cue["time"]) - audio_start
-
-            if relative < 0 or relative >= duration:
-                continue
-
+    for candidates, score_key in groups:
+        selected = [(float(c["time"]) - audio_start, float(c.get(score_key, 0)))
+                    for c in candidates
+                    if 0 <= float(c["time"]) - audio_start < duration]
+        peak = max((score for _, score in selected), default=0)
+        if peak <= 0:
+            continue
+        for relative, strength in selected:
+            score = strength / peak
             frame = frame_at(relative, fps)
-
-            if frame >= total or score < sensitivity:
-                continue
-
-            cues[frame] = max(cues.get(frame, 0), score)
+            if frame < total and score >= sensitivity:
+                cues[frame] = max(cues.get(frame, 0), score)
 
     usable = [
         clip for clip in overlays
@@ -148,7 +141,7 @@ def build_editorial_plan(
                 last_end = frame + length
                 index += 1
 
-        if black_flashes:
+        if black_flashes and not performance_accents:
             accents = plan["tracks"]["V3"]
 
             if not accents or frame >= accents[-1]["end"]:
@@ -158,6 +151,42 @@ def build_editorial_plan(
                     "end": min(total, frame + accent_frames),
                     "cue_strength": score,
                 })
+
+
+    if performance_accents:
+        accents = plan["tracks"]["V3"]
+        length_limit = max(1, frame_at(accent_seconds, fps))
+        ordered = sorted(cues.items())
+        for i, (frame, score) in enumerate(ordered):
+            prior_end = accents[-1]["end"] if accents else 0
+            if black_flashes and frame > prior_end:
+                gap_start = max(prior_end, frame - accent_frames)
+                accents.append({"effect": "black_flash", "start": gap_start,
+                                "end": frame, "cue_strength": score})
+            if not usable:
+                continue
+            active = next((row["source"] for row in plan["tracks"]["V2"]
+                           if row["start"] <= frame < row["end"]), None)
+            choices = [clip for clip in usable if clip["path"] != active] or usable
+            clip = choices[i % len(choices)]
+            first = int(clip.get("usable_start", 0))
+            last = int(clip.get("usable_end", clip["frames"]))
+            if not 0 <= first < last <= int(clip["frames"]):
+                raise ValueError("Invalid usable accent interval")
+            boundary = total
+            if i+1 < len(ordered):
+                next_cue = ordered[i+1][0]
+                boundary = max(frame+1, next_cue - (accent_frames if black_flashes else 0))
+            length = min(length_limit, last-first, boundary-frame, total-frame)
+            if length < 1:
+                continue
+            span = last-first-length
+            source_start = first + ((i * length) % (span+1))
+            accents.append({"effect": "performance_accent", "source": clip["path"],
+                            "start": frame, "end": frame+length,
+                            "source_start": source_start, "source_end": source_start+length,
+                            "fade_in_frames": 0, "fade_out_frames": 0,
+                            "cue_strength": score})
 
     return plan
 

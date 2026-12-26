@@ -525,7 +525,12 @@ class GTRGRhythmicEditor(_Fresh):
                     "default": False,
                 }),
             },
-            "optional": {"run": ("GTRG_RUN",)},
+             "optional": {
+                "run": ("GTRG_RUN",),
+                "performance_accents": ("BOOLEAN", {"default": False}),
+                "accent_seconds": ("FLOAT", {"default": 0.5, "min": 0.04, "max": 5.0, "step": 0.05}),
+                "include_beat_grid": ("BOOLEAN", {"default": False}),
+            },
         }
 
     def execute(
@@ -533,6 +538,7 @@ class GTRGRhythmicEditor(_Fresh):
         overlays_json, markers_path, duration, fps,
         audio_start, overlay_seconds, fade_seconds,
         accent_frames, sensitivity, black_flashes, run=None,
+        performance_accents=False, accent_seconds=0.5, include_beat_grid=False,
     ):
         if not enabled:
             return _result("", "Rhythmic Editor disabled.")
@@ -552,7 +558,8 @@ class GTRGRhythmicEditor(_Fresh):
 
         options = dict(overlay_seconds=overlay_seconds, fade_seconds=fade_seconds,
                        accent_frames=accent_frames, sensitivity=sensitivity,
-                       black_flashes=black_flashes)
+                       black_flashes=black_flashes, performance_accents=performance_accents,
+                       accent_seconds=accent_seconds, include_beat_grid=include_beat_grid)
         if run is not None:
             if base_clip_json.strip() or overlays_json.strip() not in ("", "[]") or markers_path.strip():
                 raise ValueError("Select a linked run or manual metadata, not both")
