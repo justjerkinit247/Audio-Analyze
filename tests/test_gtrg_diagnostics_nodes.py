@@ -135,11 +135,38 @@ class DiagnosticsTests(unittest.TestCase):
         )
         assert result["result"] == ("",)
 
+    def test_rhythmic_export_disabled_and_empty(self):
+        n, _, _ = self.env
+        node = n.GTRGRhythmicExport()
+        assert node.execute({}, "", False)["result"] == ("",)
+        assert node.execute({}, "", True)["result"] == ("",)
+
+    def test_rhythmic_export_preview_contract(self):
+        n, _, config = self.env
+        repo = Path(config["repo"])
+        module = repo/"src/audio_analyze/gtrg_rhythmic_compositor.py"
+        module.write_text("def render_editorial_plan(plan, target):\n"
+                          "    assert plan['status'] == 'planned'\n"
+                          "    target.write_bytes(b'fixture')\n"
+                          "    return dict(path=str(target), frames=48, fps=24)\n")
+        plan = self.tmp_path/"plan.json"
+        plan.write_text('{"status":"planned"}')
+        result = n.GTRGRhythmicExport().execute(config, str(plan), True)
+        target = Path(result["result"][0])
+        assert target.is_file()
+        media = result["ui"]["gtrg_editorial_video"][0]
+        assert media["filename"] == "edited.mp4"
+        assert media["type"] == "output"
+        assert target == (self.tmp_path/"output"/media["subfolder"]/"edited.mp4").resolve()
+        assert (target.parent/"editorial_export.json").is_file()
+        result2 = n.GTRGRhythmicExport().execute(config, str(plan), True)
+        assert result2["result"] != result["result"]
+
     def test_editor_wiring(self):
         n, _, _ = self.env
         workflow = json.loads(next((ROOT/"comfy/workflows").glob("*Final LTX 2.3 Native Local Version 1.4.json")).read_text())
         nodes = {x["id"]:x for x in workflow["nodes"]}
-        optional = {"GTRGClipDuration", "GTRGRhythmicEditor"}
+        optional = {"GTRGClipDuration", "GTRGRhythmicEditor", "GTRGRhythmicExport"}
         assert optional <= set(n.NODE_CLASS_MAPPINGS)
         required = set(n.NODE_CLASS_MAPPINGS) - optional
         assert required | {"AAOInputs", "AAOContinuous"} <= {

@@ -487,9 +487,62 @@ class GTRGRhythmicEditor(_Fresh):
         return _result(str(report), message)
 
 
+class GTRGRhythmicExport(_Fresh):
+    """Opt-in CPU export, separate from original GTRG run artifacts."""
+    CATEGORY = "GTRG/Editorial"
+    FUNCTION = "execute"
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("video_path",)
+    OUTPUT_NODE = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "inputs": ("AAO_CONFIG",),
+            "editorial_plan": ("STRING", {"forceInput": True}),
+            "enabled": ("BOOLEAN", {"default": False}),
+        }}
+
+    def execute(self, inputs, editorial_plan, enabled):
+        if not enabled:
+            return _result("", "Rhythmic export disabled: no encoding.")
+        if not editorial_plan:
+            return _result("", "No editorial plan available: no encoding.")
+        import folder_paths
+        import importlib.util
+
+        repo = _repo(inputs)
+        path = _file(editorial_plan, "Editorial plan")
+        plan = json.loads(path.read_text(encoding="utf-8-sig"))
+        if plan.get("status") == "bypassed":
+            return _result("", "Editorial plan bypassed: no encoding.")
+        module = repo / "src/audio_analyze/gtrg_rhythmic_compositor.py"
+        spec = importlib.util.spec_from_file_location("gtrg_rhythmic_compositor", module)
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+
+        root = Path(folder_paths.get_output_directory()).resolve()
+        subfolder = "GTRG_Rhythmic/" + uuid.uuid4().hex
+        directory = (root / subfolder).resolve()
+        if directory.parent.parent != root:
+            raise ValueError("Editorial output directory redirected")
+        directory.mkdir(parents=True, exist_ok=False)
+        target = directory / "edited.mp4"
+        result = engine.render_editorial_plan(plan, target)
+        if Path(result["path"]).resolve() != target or not target.is_file():
+            raise ValueError("Unexpected editorial export path")
+        receipt = directory / "editorial_export.json"
+        receipt.write_text(json.dumps({"plan": str(path), **result}, indent=2,
+                                      allow_nan=False), encoding="utf-8")
+        return _result(str(target), f"Edited reel: {result['frames']} frames | {result['fps']} FPS\n{target}",
+                       gtrg_editorial_video=[{"filename": target.name, "subfolder": subfolder,
+                                                "type": "output"}])
+
+
 NODE_CLASS_MAPPINGS = {cls.__name__: cls for cls in (
-    GTRGDependencyGate, GTRGRunStatus, ASMOBodyMotionObserver, ASMOCumulativeEvaluator, GTRGClipDuration, GTRGRhythmicEditor)}
+    GTRGDependencyGate, GTRGRunStatus, ASMOBodyMotionObserver, ASMOCumulativeEvaluator, GTRGClipDuration, GTRGRhythmicEditor, GTRGRhythmicExport)}
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "GTRGRhythmicExport": "GTRG | Rhythmic Export (CPU)",
     "GTRGRhythmicEditor": "GTRG | Rhythmic Editor",
     "GTRGClipDuration": "GTRG | Clip Duration",
     "GTRGDependencyGate": "GTRG | Dependency Readiness",

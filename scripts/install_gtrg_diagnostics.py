@@ -22,12 +22,24 @@ def inventory(path):
             for p in path.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
 
 
+# Exact prior source blobs on main and the rhythmic feature branch.
+PREVIOUS_EDITOR_SHA = {
+    "771bc90b3d49560b36f98b6237e72f353d16ef93270889b0c4a29c994abbaedf",
+    "3e93dbc7be4f0bedcc35535ea3737e38bc0e2b97a635ec1db82e7e22dc4deb05",
+    "5b8444690bb1ee7d367f141e98cbbf147182f43d06560d1bf0d73ca163cd6fa9",
+}
+PREVIOUS_STATUS_SHA = "5b84fa6455076ec8db1f54d4a6f3579099beec3cb27e376d1e2d722cc70418e0"
+
+
 def _previous(path):
     actual = inventory(path)
     if actual.keys() != PREVIOUS.keys():
         return False
-    return all(hashlib.sha256((path/name).read_bytes().replace(b"\r\n",b"\n")).hexdigest() == sha
-               for name,sha in PREVIOUS.items())
+    normalized = {name: hashlib.sha256((path/name).read_bytes().replace(b"\r\n",b"\n")).hexdigest()
+                  for name in actual}
+    return normalized == PREVIOUS or (
+        normalized["__init__.py"] in PREVIOUS_EDITOR_SHA
+        and normalized["web/status.js"] == PREVIOUS_STATUS_SHA)
 
 
 def _install_package(comfy, source, dest, upgrade):
