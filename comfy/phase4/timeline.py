@@ -32,7 +32,12 @@ class Profile:
 
 
 LTX = "ltx-2.3-22b-dev-fp8.safetensors"
-PROFILES = {LTX: Profile(LTX, 8, 1, 9, 993, 32, (24,), ("last_frame_auto",))}
+FAST = "ltxv-2b-0.9.6-distilled-04-25.safetensors"
+FAST_ENCODER = "t5xxl_fp8_e4m3fn_scaled.safetensors"
+PROFILES = {LTX: Profile(LTX, 8, 1, 9, 993, 32, (24,), ("last_frame_auto",)),
+            FAST: Profile(FAST, 8, 1, 9, 257, 32, (24,), ("last_frame_auto",),
+                          audio_conditioning="original audio for ASMO timing and export only",
+                          audio_vae="not required", measured_shape=())}
 
 
 def nearest(value):
@@ -63,12 +68,12 @@ def boundaries(durations, fps, sample_rate, profile, overlap=1):
     return scenes
 
 
-def request_clock(model, duration, count, fps, rate):
+def request_clock(model, duration, count, fps, rate, overlap=1):
     if model not in PROFILES or fps not in PROFILES[model].tested_fps:
         raise ValueError("Unverified model or conditioning FPS")
     if not 1 <= count <= 20:
         raise ValueError("Scene count must be 1–20")
-    windows = boundaries([Fraction(str(duration))/count]*count, fps, rate, PROFILES[model])
+    windows = boundaries([Fraction(str(duration))/count]*count, fps, rate, PROFILES[model], overlap=overlap)
     low, high = PROFILES[model].planner_seconds
     if any(not low*fps <= w["count"] <= high*fps for w in windows):
         raise ValueError("Existing ASMO planner requires each output scene to span 2–20 seconds")
@@ -76,10 +81,16 @@ def request_clock(model, duration, count, fps, rate):
 
 
 def trim(images, window):
-    if images.ndim != 4 or len(images) != window["generated"]:
-        raise ValueError("Decoder output differs from planned generation length")
+    """Tolerate one decoder padding frame, never invent missing scene frames."""
+    expected = window["generated"]
     start = window["leading"]
-    return images[start:start+window["count"]]
+    end = start + window["count"]
+    if images.ndim != 4 or abs(len(images) - expected) > 1 or len(images) < end:
+        raise ValueError(
+            f"Decoder output differs from planned generation length: "
+            f"shape={tuple(images.shape)}, expected={expected}, required={end}"
+        )
+    return images[start:end]
 
 
 def conditioning_scene(scene, phase, cues):

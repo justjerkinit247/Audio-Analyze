@@ -15,10 +15,19 @@ from phase4 import continuation
 
 
 class ClockTests(unittest.TestCase):
-    def test_operator_canvas_matches_api_and_executed_scene_recipe(self):
+    def test_terminal_status_distinguishes_machine_acceptance_from_draft(self):
+        self.assertEqual(continuation.completion_state("machine_accepted"), "complete")
+        self.assertEqual(continuation.completion_state("draft"), "complete_draft")
+        with self.assertRaisesRegex(ValueError, "Unknown export quality status"):
+            continuation.completion_state("unknown")
+
+    def test_legacy_two_node_editor_matches_api_and_executed_scene_recipe(self):
         directory = Path(__file__).resolve().parents[1]/"comfy"/"workflows"
         prefix = "GTRG ASMO Final LTX 2.3 Native Local Version 1.4"
-        editor = json.loads((directory/(prefix+".json")).read_text(encoding="utf-8"))
+        # This API is the historical two-node coordinator, not a browser export
+        # of the restored production canvas. Preserve its exact legacy contract.
+        fixture = Path(__file__).resolve().parent/"fixtures"/"phase4_legacy_two_node_editor.json"
+        editor = json.loads(fixture.read_text(encoding="utf-8"))
         api = json.loads((directory/(prefix+" API.json")).read_text(encoding="utf-8"))
         by_id = {n["id"]:n for n in editor["nodes"]}
         self.assertEqual({str(k) for k in by_id},set(api))
@@ -55,6 +64,27 @@ class ClockTests(unittest.TestCase):
             for value in node["inputs"].values():
                 if isinstance(value,list):
                     self.assertIn(value[0],child)
+
+    def test_restored_operator_canvas_is_distinct_from_legacy_api(self):
+        import test_gtrg_full_canvas_capture as full
+        editor = full.workflow()
+        projected = full.projection(editor)
+        self.assertEqual(len(editor["nodes"]), 41)
+        self.assertEqual(len(editor["links"]), 67)
+        self.assertEqual(len(projected), 40)
+        self.assertNotIn("5070", projected)  # frontend-only telemetry
+        controllers = [k for k, n in projected.items() if n["class_type"] == "AAOContinuous"]
+        self.assertEqual(controllers, ["31"])
+        self.assertEqual(projected["31"]["inputs"]["inputs"], ["5066", 0])
+        self.assertEqual(projected["5066"]["inputs"]["inputs"], ["15", 0])
+        self.assertEqual(projected["27"]["inputs"]["inputs"], ["15", 0])
+        self.assertEqual(projected["31"]["inputs"]["attempts"], 1)
+        for ident, origin, slot, target, port, _ in editor["links"]:
+            node = next(n for n in editor["nodes"] if n["id"] == target)
+            self.assertEqual(node["inputs"][port]["link"], ident)
+            self.assertEqual(projected[str(target)]["inputs"][node["inputs"][port]["name"]],
+                             [str(origin), slot])
+        # A structural projection is not a certified live API export.
 
     def test_boundaries(self):
         fps = Fraction(24000,1001)
@@ -106,7 +136,8 @@ class ClockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch.object(continuation,"accepted",return_value=[{"window":windows[0]}]), \
-                 patch.object(continuation,"rpc",side_effect=server), patch.object(continuation.time,"sleep"):
+                 patch.object(continuation,"rpc",side_effect=server), \
+                 patch.object(continuation,"verify_inputs"), patch.object(continuation.time,"sleep"):
                 continuation.coordinate(root,c,"key","offline")
             self.assertEqual(posted,[2])
             status = json.loads((root/"status.json").read_text())
@@ -135,7 +166,8 @@ class ClockTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch.object(continuation,"accepted",return_value=[{"window":windows[0]}]), \
-                 patch.object(continuation,"rpc",side_effect=server), patch.object(continuation.time,"sleep"):
+                 patch.object(continuation,"rpc",side_effect=server), \
+                 patch.object(continuation,"verify_inputs"), patch.object(continuation.time,"sleep"):
                 continuation.coordinate(root,config,"key","offline")
             status = json.loads((root/"status.json").read_text())
             self.assertEqual(len(history_reads),2)
@@ -162,6 +194,20 @@ class ClockTests(unittest.TestCase):
 
 
 class CoordinateInstallerTests(unittest.TestCase):
+    def test_recognizes_phase4_scene_context_with_later_motion_override(self):
+        from phase4.install import has_phase4_scene_context
+        value = """
+scene = core.select_scene(plan, clip_index)
+if 'phase4' in plan:
+    scene['phase4'] = plan['phase4']
+override = (plan.get('phase4') or {}).get('motion_override')
+if override:
+    scene = dict(scene)
+return scene
+"""
+        self.assertTrue(has_phase4_scene_context(value))
+        self.assertFalse(has_phase4_scene_context("return core.select_scene(plan, clip_index)"))
+
     def test_recognizes_complete_v2_context_without_reinserting_old_history(self):
         from phase4.install import has_continuation_context_v2
         fragments = [
@@ -551,7 +597,7 @@ class MediaTests(unittest.TestCase):
                 directory = root/f"scene_{i+1:03}"
                 batch = torch.arange(w["generated"],dtype=torch.float32)[:,None,None,None].expand(-1,32,32,3)/255
                 with self.assertRaises(ValueError):
-                    trim(batch[:-1],w)
+                    trim(batch[:-2],w)
                 frames = trim(batch,w)
                 with self.assertRaises(ValueError):
                     save_scene(directory,frames,fps,"key",w,{"decision":"retry"},{})

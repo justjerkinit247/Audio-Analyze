@@ -1,83 +1,593 @@
 {
-  "id": "6fb52feb-e49c-4e92-b256-c103e2b437fd",
+  "id": "a2a1ce10-ddeb-416c-b8c6-a8be250dcd86",
   "revision": 1,
-  "last_node_id": 6,
-  "last_link_id": 6,
+  "last_node_id": 5070,
+  "last_link_id": 121,
   "nodes": [
     {
       "id": 1,
-      "type": "AAOInputs",
+      "type": "CLIPTextEncode",
       "pos": [
-        80,
-        80
+        2051.5529296875,
+        282.6341724908781
       ],
       "size": [
-        490,
-        330
+        400,
+        200
       ],
       "flags": {},
-      "order": 0,
+      "order": 24,
       "mode": 0,
       "inputs": [
         {
-          "localized_name": "audio_path",
-          "name": "audio_path",
-          "type": "STRING",
-          "widget": {
-            "name": "audio_path"
-          },
-          "link": null
+          "name": "clip",
+          "type": "CLIP",
+          "link": 49
         },
         {
-          "localized_name": "seed_paths",
-          "name": "seed_paths",
+          "name": "text",
           "type": "STRING",
           "widget": {
-            "name": "seed_paths"
+            "name": "text"
           },
-          "link": null
-        },
-        {
-          "localized_name": "lyrics_path",
-          "name": "lyrics_path",
-          "type": "STRING",
-          "widget": {
-            "name": "lyrics_path"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "repo_path",
-          "name": "repo_path",
-          "type": "STRING",
-          "widget": {
-            "name": "repo_path"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "python_path",
-          "name": "python_path",
-          "type": "STRING",
-          "widget": {
-            "name": "python_path"
-          },
-          "link": null
+          "link": 48
         }
       ],
       "outputs": [
         {
-          "localized_name": "inputs",
-          "name": "inputs",
-          "type": "AAO_CONFIG",
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
           "links": [
-            1,
-            4,
-            6
+            55
           ]
         }
       ],
-      "title": "Source audio, lyrics and identity seed",
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "text": ""
+      }
+    },
+    {
+      "id": 2,
+      "type": "CLIPTextEncode",
+      "pos": [
+        1978.100826399324,
+        555.5047588222965
+      ],
+      "size": [
+        400,
+        200
+      ],
+      "flags": {},
+      "order": 25,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 51
+        },
+        {
+          "name": "text",
+          "type": "STRING",
+          "widget": {
+            "name": "text"
+          },
+          "link": 50
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            56
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "text": ""
+      }
+    },
+    {
+      "id": 3,
+      "type": "VAEDecodeTiled",
+      "pos": [
+        3911.4855514375004,
+        34.33570600000007
+      ],
+      "size": [
+        270,
+        166
+      ],
+      "flags": {},
+      "order": 41,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 114
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 53
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            115
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecodeTiled"
+      },
+      "widgets_values": [
+        256,
+        64,
+        32,
+        8
+      ],
+      "widgets_values_named": {
+        "tile_size": 256,
+        "overlap": 64,
+        "temporal_size": 32,
+        "temporal_overlap": 8
+      }
+    },
+    {
+      "id": 4,
+      "type": "CheckpointLoaderSimple",
+      "pos": [
+        100,
+        130
+      ],
+      "size": [
+        270,
+        102
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            73
+          ]
+        },
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": []
+        },
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            53,
+            74,
+            105
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CheckpointLoaderSimple"
+      },
+      "widgets_values": [
+        "ltx-2.3-22b-dev-fp8.safetensors"
+      ],
+      "widgets_values_named": {
+        "ckpt_name": "ltx-2.3-22b-dev-fp8.safetensors"
+      }
+    },
+    {
+      "id": 5,
+      "type": "LTXVConditioning",
+      "pos": [
+        2551.5529296875,
+        130
+      ],
+      "size": [
+        270,
+        82
+      ],
+      "flags": {},
+      "order": 29,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 55
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 56
+        },
+        {
+          "name": "frame_rate",
+          "type": "FLOAT",
+          "widget": {
+            "name": "frame_rate"
+          },
+          "link": 54
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            103
+          ]
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "links": [
+            104
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXVConditioning"
+      },
+      "widgets_values": [
+        25
+      ],
+      "widgets_values_named": {
+        "frame_rate": 25
+      }
+    },
+    {
+      "id": 6,
+      "type": "LTXVPreprocess",
+      "pos": [
+        2051.5529296875,
+        130
+      ],
+      "size": [
+        270,
+        62
+      ],
+      "flags": {},
+      "order": 23,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 96
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output_image",
+          "type": "IMAGE",
+          "links": [
+            75
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXVPreprocess"
+      },
+      "widgets_values": [
+        18
+      ],
+      "widgets_values_named": {
+        "img_compression": 18
+      }
+    },
+    {
+      "id": 7,
+      "type": "EmptyLTXVLatentVideo",
+      "pos": [
+        1990.2191868744778,
+        1039.5810562921074
+      ],
+      "size": [
+        270,
+        146
+      ],
+      "flags": {},
+      "order": 26,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "length",
+          "type": "INT",
+          "widget": {
+            "name": "length"
+          },
+          "link": 58
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            76
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "EmptyLTXVLatentVideo"
+      },
+      "widgets_values": [
+        320,
+        576,
+        97,
+        1
+      ],
+      "widgets_values_named": {
+        "width": 288,
+        "height": 512,
+        "length": 97,
+        "batch_size": 1
+      }
+    },
+    {
+      "id": 8,
+      "type": "KSamplerSelect",
+      "pos": [
+        100,
+        358
+      ],
+      "size": [
+        270,
+        62
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SAMPLER",
+          "type": "SAMPLER",
+          "links": [
+            64
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSamplerSelect"
+      },
+      "widgets_values": [
+        "euler"
+      ],
+      "widgets_values_named": {
+        "sampler_name": "euler"
+      }
+    },
+    {
+      "id": 9,
+      "type": "CFGGuider",
+      "pos": [
+        2926.8676126875002,
+        -25.897367999999915
+      ],
+      "size": [
+        270,
+        102
+      ],
+      "flags": {},
+      "order": 34,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 101
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 108
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 109
+        }
+      ],
+      "outputs": [
+        {
+          "name": "GUIDER",
+          "type": "GUIDER",
+          "links": [
+            63
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CFGGuider"
+      },
+      "widgets_values": [
+        1
+      ],
+      "widgets_values_named": {
+        "cfg": 1
+      }
+    },
+    {
+      "id": 10,
+      "type": "ManualSigmas",
+      "pos": [
+        100,
+        546
+      ],
+      "size": [
+        270,
+        94
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": [
+            65
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ManualSigmas"
+      },
+      "widgets_values": [
+        "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
+      ],
+      "widgets_values_named": {
+        "sigmas": "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
+      }
+    },
+    {
+      "id": 11,
+      "type": "SamplerCustomAdvanced",
+      "pos": [
+        3293.3244906875,
+        174.28902500000004
+      ],
+      "size": [
+        225,
+        114
+      ],
+      "flags": {},
+      "order": 37,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "noise",
+          "type": "NOISE",
+          "link": 62
+        },
+        {
+          "name": "guider",
+          "type": "GUIDER",
+          "link": 63
+        },
+        {
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": 64
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 65
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 66
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output",
+          "type": "LATENT",
+          "links": [
+            82
+          ]
+        },
+        {
+          "name": "denoised_output",
+          "type": "LATENT",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SamplerCustomAdvanced"
+      }
+    },
+    {
+      "id": 12,
+      "type": "RandomNoise",
+      "pos": [
+        100,
+        734
+      ],
+      "size": [
+        330.171875,
+        108.421875
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "NOISE",
+          "type": "NOISE",
+          "links": [
+            62
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RandomNoise"
+      },
+      "widgets_values": [
+        608814976741651,
+        "fixed"
+      ],
+      "widgets_values_named": {
+        "noise_seed": 608814976741651,
+        "control_after_generate": "fixed"
+      }
+    },
+    {
+      "id": 15,
+      "type": "AAOInputs",
+      "pos": [
+        100,
+        946
+      ],
+      "size": [
+        400,
+        291
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "inputs",
+          "type": "AAO_CONFIG",
+          "links": [
+            83,
+            93,
+            119,
+            121
+          ]
+        }
+      ],
       "properties": {
         "Node name for S&R": "AAOInputs"
       },
@@ -89,69 +599,837 @@
         ""
       ],
       "widgets_values_named": {
-        "audio_path": "C:\\Users\\SmooveRed\\Documents\\ChatGPT\\GTRG\\Carriage-Audio-Run\\inputs\\audio\\Naughty Comes So Naturally (Mashup).mp3",
-        "seed_paths": "C:\\Users\\SmooveRed\\Documents\\ChatGPT\\GTRG\\Carriage-Audio-Run\\inputs\\ltx_seed_images\\scene_01_woman_takes_mans_hand_and_leads_him_toward_the_covered_carriage.png",
+        "audio_path": "",
+        "seed_paths": "",
         "lyrics_path": "",
-        "repo_path": "C:\\Users\\SmooveRed\\Documents\\Audio-Analyze",
-        "python_path": "C:\\Users\\SmooveRed\\Documents\\Audio-Analyze\\.venv\\Scripts\\python.exe"
+        "repo_path": "",
+        "python_path": ""
       }
     },
     {
-      "id": 3,
-      "type": "GTRGDependencyGate",
-      "title": "GTRG | Readiness before render",
+      "id": 16,
+      "type": "AAOWindowPlan",
       "pos": [
-        620,
-        80
+        785.009517644593,
+        146.3226896195947
       ],
       "size": [
-        370,
-        220
+        225,
+        88
       ],
       "flags": {},
-      "order": 1,
+      "order": 17,
       "mode": 0,
       "inputs": [
         {
-          "name": "inputs",
-          "type": "AAO_CONFIG",
-          "link": 1
+          "name": "window",
+          "type": "AAO_WINDOW",
+          "link": 67
         }
       ],
       "outputs": [
         {
-          "name": "inputs",
-          "type": "AAO_CONFIG",
+          "name": "AAO_PLAN",
+          "type": "AAO_PLAN",
           "links": [
-            2
+            68
           ]
         }
       ],
       "properties": {
-        "Node name for S&R": "GTRGDependencyGate"
+        "Node name for S&R": "AAOWindowPlan"
       },
-      "widgets_values": []
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "details": ""
+      }
     },
     {
-      "id": 2,
-      "type": "AAOContinuous",
+      "id": 17,
+      "type": "AAOValidatePlan",
       "pos": [
-        1040,
-        80
+        1058.5158772415525,
+        178.96806885878425
       ],
       "size": [
-        420,
-        250
+        225,
+        78
       ],
       "flags": {},
-      "order": 2,
+      "order": 19,
       "mode": 0,
-      "title": "ASMO continuous generation",
+      "inputs": [
+        {
+          "name": "plan",
+          "type": "AAO_PLAN",
+          "link": 68
+        }
+      ],
+      "outputs": [
+        {
+          "name": "validated_plan",
+          "type": "AAO_PLAN",
+          "links": [
+            69
+          ]
+        },
+        {
+          "name": "summary",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "AAOValidatePlan"
+      }
+    },
+    {
+      "id": 18,
+      "type": "AAOSceneRenderInputs",
+      "pos": [
+        976.6229934580142,
+        425.84879582786573
+      ],
+      "size": [
+        460,
+        620
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "plan",
+          "type": "AAO_PLAN",
+          "link": 69
+        },
+        {
+          "name": "fps",
+          "type": "INT",
+          "widget": {
+            "name": "fps"
+          },
+          "link": 70
+        }
+      ],
+      "outputs": [
+        {
+          "name": "seed_image",
+          "type": "IMAGE",
+          "links": [
+            86,
+            95
+          ]
+        },
+        {
+          "name": "positive",
+          "type": "STRING",
+          "links": [
+            48
+          ]
+        },
+        {
+          "name": "negative",
+          "type": "STRING",
+          "links": [
+            50
+          ]
+        },
+        {
+          "name": "render_frames",
+          "type": "INT",
+          "links": [
+            58,
+            77,
+            98
+          ]
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "links": [
+            54,
+            78
+          ]
+        },
+        {
+          "name": "timing",
+          "type": "STRING",
+          "links": []
+        },
+        {
+          "name": "exact_plan_prompt",
+          "type": "STRING",
+          "links": []
+        },
+        {
+          "name": "render_context",
+          "type": "AAO_RENDER_CONTEXT",
+          "links": [
+            85
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "AAOSceneRenderInputs"
+      },
+      "widgets_values": [
+        1,
+        24,
+        "asmo_motion",
+        "",
+        5000,
+        ""
+      ],
+      "widgets_values_named": {
+        "clip_index": 1,
+        "fps": 24,
+        "prompt_mode": "asmo_motion",
+        "motion_override": "",
+        "max_chars": 5000,
+        "Exact positive and negative sent to LTX": ""
+      }
+    },
+    {
+      "id": 19,
+      "type": "AAOFinishScene",
+      "pos": [
+        4735.4488899591215,
+        51.1070001719587
+      ],
+      "size": [
+        307.78125,
+        118
+      ],
+      "flags": {},
+      "order": 45,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 71
+        },
+        {
+          "name": "render_context",
+          "type": "AAO_RENDER_CONTEXT",
+          "link": 72
+        }
+      ],
+      "outputs": [
+        {
+          "name": "trimmed_frames",
+          "type": "IMAGE",
+          "links": [
+            88
+          ]
+        },
+        {
+          "name": "original_soundtrack",
+          "type": "AUDIO",
+          "links": []
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "links": []
+        },
+        {
+          "name": "timing_report",
+          "type": "STRING",
+          "links": [
+            90
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "AAOFinishScene"
+      }
+    },
+    {
+      "id": 20,
+      "type": "LTXAVTextEncoderLoader",
+      "pos": [
+        100,
+        1276
+      ],
+      "size": [
+        305,
+        118
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            49,
+            51
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXAVTextEncoderLoader"
+      },
+      "widgets_values": [
+        "gemma_3_12B_it_fp4_mixed.safetensors",
+        "ltx-2.3-22b-dev-fp8.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "text_encoder": "gemma_3_12B_it_fp4_mixed.safetensors",
+        "ckpt_name": "ltx-2.3-22b-dev-fp8.safetensors",
+        "device": "default"
+      }
+    },
+    {
+      "id": 21,
+      "type": "LTXVAudioVAELoader",
+      "pos": [
+        100,
+        1512
+      ],
+      "size": [
+        270,
+        62
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "Audio VAE",
+          "type": "VAE",
+          "links": [
+            79
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXVAudioVAELoader"
+      },
+      "widgets_values": [
+        "ltx-2.3-22b-dev-fp8.safetensors"
+      ],
+      "widgets_values_named": {
+        "ckpt_name": "ltx-2.3-22b-dev-fp8.safetensors"
+      }
+    },
+    {
+      "id": 22,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        436.7731038040524,
+        105.51596557060793
+      ],
+      "size": [
+        270,
+        90
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 73
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            100
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly"
+      },
+      "widgets_values": [
+        "ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+        0.5
+      ],
+      "widgets_values_named": {
+        "lora_name": "ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
+        "strength_model": 0.5
+      }
+    },
+    {
+      "id": 23,
+      "type": "LTXVImgToVideoInplace",
+      "pos": [
+        2565.1034928719587,
+        333.2235635570995
+      ],
+      "size": [
+        270,
+        130
+      ],
+      "flags": {},
+      "order": 30,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 74
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 75
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "link": 76
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            106
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXVImgToVideoInplace"
+      },
+      "widgets_values": [
+        0.7,
+        false
+      ],
+      "widgets_values_named": {
+        "strength": 0.7,
+        "bypass": false
+      }
+    },
+    {
+      "id": 24,
+      "type": "LTXVEmptyLatentAudio",
+      "pos": [
+        2002.5087713002927,
+        833.1985911061282
+      ],
+      "size": [
+        270,
+        118
+      ],
+      "flags": {},
+      "order": 27,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "link": 79
+        },
+        {
+          "name": "frames_number",
+          "type": "INT",
+          "widget": {
+            "name": "frames_number"
+          },
+          "link": 77
+        },
+        {
+          "name": "frame_rate",
+          "type": "FLOAT,INT",
+          "widget": {
+            "name": "frame_rate"
+          },
+          "link": 78
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Latent",
+          "type": "LATENT",
+          "links": [
+            81
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXVEmptyLatentAudio"
+      },
+      "widgets_values": [
+        97,
+        25,
+        1
+      ],
+      "widgets_values_named": {
+        "frames_number": 97,
+        "frame_rate": 25,
+        "batch_size": 1
+      }
+    },
+    {
+      "id": 25,
+      "type": "LTXVConcatAVLatent",
+      "pos": [
+        2950.211153816217,
+        329.15016984054023
+      ],
+      "size": [
+        225,
+        54
+      ],
+      "flags": {},
+      "order": 35,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video_latent",
+          "type": "LATENT",
+          "link": 110
+        },
+        {
+          "name": "audio_latent",
+          "type": "LATENT",
+          "link": 81
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            66
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXVConcatAVLatent"
+      }
+    },
+    {
+      "id": 26,
+      "type": "LTXVSeparateAVLatent",
+      "pos": [
+        3596.830552875,
+        135.31468299999995
+      ],
+      "size": [
+        225,
+        54
+      ],
+      "flags": {},
+      "order": 39,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "av_latent",
+          "type": "LATENT",
+          "link": 82
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video_latent",
+          "type": "LATENT",
+          "links": [
+            113
+          ]
+        },
+        {
+          "name": "audio_latent",
+          "type": "LATENT",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXVSeparateAVLatent"
+      }
+    },
+    {
+      "id": 27,
+      "type": "AAOSceneWindow",
+      "pos": [
+        455.81624169357974,
+        271.2683449817562
+      ],
+      "size": [
+        225,
+        128
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
       "inputs": [
         {
           "name": "inputs",
           "type": "AAO_CONFIG",
-          "link": 2
+          "link": 83
+        },
+        {
+          "name": "run_directory",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "name": "scene_index",
+          "shape": 7,
+          "type": "INT",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "scene_window",
+          "type": "AAO_WINDOW",
+          "links": [
+            67,
+            91
+          ]
+        },
+        {
+          "name": "master_fps",
+          "type": "INT",
+          "links": [
+            70
+          ]
+        },
+        {
+          "name": "attempt_limit",
+          "type": "INT",
+          "links": [
+            87
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "AAOSceneWindow"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "details": ""
+      }
+    },
+    {
+      "id": 28,
+      "type": "AAOASMOMotionLoop",
+      "pos": [
+        4235.298751897635,
+        -33.22689619594746
+      ],
+      "size": [
+        390.296875,
+        388.421875
+      ],
+      "flags": {},
+      "order": 43,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 116
+        },
+        {
+          "name": "render_context",
+          "type": "AAO_RENDER_CONTEXT",
+          "link": 85
+        },
+        {
+          "name": "seed_image",
+          "type": "IMAGE",
+          "link": 86
+        },
+        {
+          "name": "state",
+          "shape": 7,
+          "type": "AAO_ASMO_STATE",
+          "link": null
+        },
+        {
+          "name": "max_attempts",
+          "type": "INT",
+          "widget": {
+            "name": "max_attempts"
+          },
+          "link": 87
+        }
+      ],
+      "outputs": [
+        {
+          "name": "accepted_frames",
+          "type": "IMAGE",
+          "links": [
+            71
+          ]
+        },
+        {
+          "name": "accepted_context",
+          "type": "AAO_RENDER_CONTEXT",
+          "links": [
+            72,
+            89
+          ]
+        },
+        {
+          "name": "asmo_review",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "AAOASMOMotionLoop"
+      },
+      "widgets_values": [
+        1,
+        "beat_sync",
+        false,
+        false,
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "max_attempts": 1,
+        "narrative_timing_mode": "beat_sync",
+        "experiment_retry_uncertain": false,
+        "experiment_fixed_noise_seed": false,
+        "details": "",
+        "ASMO measured motion, learning and retry decision": ""
+      }
+    },
+    {
+      "id": 29,
+      "type": "AAOCheckpointAccepted",
+      "pos": [
+        5129.633367359458,
+        151.76358615945958
+      ],
+      "size": [
+        270,
+        134
+      ],
+      "flags": {},
+      "order": 47,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 88
+        },
+        {
+          "name": "context",
+          "type": "AAO_RENDER_CONTEXT",
+          "link": 89
+        },
+        {
+          "name": "window",
+          "type": "AAO_WINDOW",
+          "link": 91
+        },
+        {
+          "name": "timing",
+          "type": "STRING",
+          "widget": {
+            "name": "timing"
+          },
+          "link": 90
+        }
+      ],
+      "outputs": [
+        {
+          "name": "AAO_CHECKPOINT",
+          "type": "AAO_CHECKPOINT",
+          "links": [
+            92
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "AAOCheckpointAccepted"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "timing": ""
+      }
+    },
+    {
+      "id": 30,
+      "type": "AAOExportContinuous",
+      "pos": [
+        5505.074263899323,
+        225.215689447636
+      ],
+      "size": [
+        225,
+        58
+      ],
+      "flags": {},
+      "order": 50,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "checkpoint",
+          "type": "AAO_CHECKPOINT",
+          "link": 92
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output_path",
+          "type": "STRING",
+          "links": [
+            94
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "AAOExportContinuous"
+      }
+    },
+    {
+      "id": 31,
+      "type": "AAOContinuous",
+      "pos": [
+        5782.799574254357,
+        711.9499037629128
+      ],
+      "size": [
+        556.953125,
+        564
+      ],
+      "flags": {},
+      "order": 53,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "inputs",
+          "type": "AAO_CONFIG",
+          "link": 117
+        },
+        {
+          "name": "output_path",
+          "shape": 7,
+          "type": "STRING",
+          "link": 94
+        },
+        {
+          "name": "scene_execution",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "link": null
         },
         {
           "name": "model",
@@ -200,6 +1478,22 @@
             "name": "run_name"
           },
           "link": null
+        },
+        {
+          "name": "resume_accepted_from",
+          "type": "STRING",
+          "widget": {
+            "name": "resume_accepted_from"
+          },
+          "link": null
+        },
+        {
+          "name": "motion_profile",
+          "type": "COMBO",
+          "widget": {
+            "name": "motion_profile"
+          },
+          "link": null
         }
       ],
       "outputs": [
@@ -207,7 +1501,7 @@
           "name": "STRING",
           "type": "STRING",
           "links": [
-            3
+            118
           ]
         }
       ],
@@ -220,23 +1514,477 @@
         24,
         2,
         1,
-        "phase4-preview"
+        "auto",
+        "",
+        "prompt_only"
+      ],
+      "widgets_values_named": {
+        "model": "ltx-2.3-22b-dev-fp8.safetensors",
+        "duration": 4,
+        "fps": 24,
+        "scenes": 2,
+        "attempts": 1,
+        "run_name": "auto",
+        "resume_accepted_from": "",
+        "motion_profile": "prompt_only"
+      }
+    },
+    {
+      "id": 5012,
+      "type": "LTXAddVideoICLoRAGuide",
+      "pos": [
+        3320,
+        -600
+      ],
+      "size": [
+        316.875,
+        390
+      ],
+      "flags": {},
+      "order": 29,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 103
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 104
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 105
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "link": 106
+        },
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 107
+        },
+        {
+          "name": "latent_downscale_factor",
+          "type": "FLOAT",
+          "widget": {
+            "name": "latent_downscale_factor"
+          },
+          "link": 102
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            108,
+            111
+          ]
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "links": [
+            109,
+            112
+          ]
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            110
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXAddVideoICLoRAGuide"
+      },
+      "widgets_values": [
+        0,
+        1,
+        1,
+        "disabled",
+        false,
+        256,
+        64,
+        false,
+        97
+      ],
+      "widgets_values_named": {
+        "frame_idx": 0,
+        "strength": 1,
+        "latent_downscale_factor": 1,
+        "crop": "disabled",
+        "use_tiled_encode": false,
+        "tile_size": 256,
+        "tile_overlap": 64,
+        "use_streaming": false,
+        "tile_frames": 97
+      }
+    },
+    {
+      "id": 5013,
+      "type": "LTXVCropGuides",
+      "pos": [
+        3710,
+        -600
+      ],
+      "size": [
+        225,
+        100.828125
+      ],
+      "flags": {},
+      "order": 34,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 111
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 112
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "link": 113
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": []
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "links": []
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            114
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXVCropGuides",
+        "cnr_id": "comfy-core",
+        "ver": "0.3.75"
+      }
+    },
+    {
+      "id": 5011,
+      "type": "LTXICLoRALoaderModelOnly",
+      "pos": [
+        2930,
+        -600
+      ],
+      "size": [
+        570.21875,
+        134
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 100
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            101
+          ]
+        },
+        {
+          "name": "latent_downscale_factor",
+          "type": "FLOAT",
+          "links": [
+            102
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXICLoRALoaderModelOnly"
+      },
+      "widgets_values": [
+        "ltx-2.3-22b-ic-lora-motion-track-control-ref0.5.safetensors",
+        1
+      ],
+      "widgets_values_named": {
+        "lora_name": "ltx-2.3-22b-ic-lora-motion-track-control-ref0.5.safetensors",
+        "strength_model": 1
+      }
+    },
+    {
+      "id": 5034,
+      "type": "LTXVDrawTracks",
+      "pos": [
+        2540,
+        -600
+      ],
+      "size": [
+        303.53125,
+        203
+      ],
+      "flags": {},
+      "order": 24,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "tracks",
+          "type": "STRING",
+          "widget": {
+            "name": "tracks"
+          },
+          "link": 99
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "widget": {
+            "name": "width"
+          },
+          "link": null
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "widget": {
+            "name": "height"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            107
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LTXVDrawTracks"
+      },
+      "widgets_values": [
+        "",
+        320,
+        576
+      ],
+      "widgets_values_named": {
+        "tracks": "",
+        "width": 512,
+        "height": 512
+      }
+    },
+    {
+      "id": 5062,
+      "type": "ASMOAutomaticTrajectoryV1",
+      "pos": [
+        2150,
+        -600
+      ],
+      "size": [
+        420,
+        350
+      ],
+      "flags": {},
+      "order": 39,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 97
+        },
+        {
+          "name": "frames",
+          "type": "INT",
+          "widget": {
+            "name": "frames"
+          },
+          "link": 98
+        },
+        {
+          "name": "manual_tracks",
+          "type": "STRING",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "tracks",
+          "type": "STRING",
+          "links": [
+            99
+          ]
+        },
+        {
+          "name": "trajectory_preview",
+          "type": "IMAGE",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ASMOAutomaticTrajectoryV1"
+      },
+      "widgets_values": [
+        33,
+        "automatic",
+        "{\n  \"tracks\": [\n    {\n      \"id\": \"subject_01\",\n      \"easing\": \"smoothstep\",\n      \"keyframes\": [\n        {\n          \"t\": 0.0,\n          \"x\": 0.3,\n          \"y\": 0.5\n        },\n        {\n          \"t\": 1.0,\n          \"x\": 0.7,\n          \"y\": 0.5\n        }\n      ]\n    }\n  ]\n}"
       ]
     },
     {
-      "id": 4,
+      "id": 5064,
+      "type": "ImageScale",
+      "pos": [
+        1800,
+        -600
+      ],
+      "size": [
+        280,
+        130
+      ],
+      "flags": {},
+      "order": 5064,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 95
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            96,
+            97
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScale"
+      },
+      "widgets_values": [
+        "bicubic",
+        320,
+        576,
+        "center"
+      ]
+    },
+    {
+      "id": 5065,
+      "type": "ImageScale",
+      "pos": [
+        3900,
+        -600
+      ],
+      "size": [
+        280,
+        130
+      ],
+      "flags": {},
+      "order": 5065,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 115
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            116
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageScale"
+      },
+      "widgets_values": [
+        "bicubic",
+        288,
+        512,
+        "center"
+      ]
+    },
+    {
+      "id": 5066,
+      "type": "GTRGDependencyGate",
+      "title": "GTRG | Readiness before render",
+      "pos": [
+        100,
+        1820
+      ],
+      "size": [
+        370,
+        220
+      ],
+      "flags": {},
+      "order": 5066,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "inputs",
+          "type": "AAO_CONFIG",
+          "link": 93
+        }
+      ],
+      "outputs": [
+        {
+          "name": "inputs",
+          "type": "AAO_CONFIG",
+          "links": [
+            117
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "GTRGDependencyGate"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 5067,
       "type": "GTRGRunStatus",
       "title": "GTRG | Live run status",
       "pos": [
-        1510,
-        80
+        6410,
+        710
       ],
       "size": [
         380,
         300
       ],
       "flags": {},
-      "order": 3,
+      "order": 5067,
       "mode": 0,
       "inputs": [
         {
@@ -250,7 +1998,7 @@
         {
           "name": "status_path",
           "type": "STRING",
-          "link": 3
+          "link": 118
         }
       ],
       "outputs": [
@@ -258,7 +2006,7 @@
           "name": "run",
           "type": "GTRG_RUN",
           "links": [
-            5
+            120
           ]
         }
       ],
@@ -270,25 +2018,25 @@
       ]
     },
     {
-      "id": 5,
+      "id": 5068,
       "type": "ASMOBodyMotionObserver",
       "title": "ASMO | Body motion observer (opt-in)",
       "pos": [
-        1510,
-        460
+        6870,
+        710
       ],
       "size": [
         460,
         420
       ],
       "flags": {},
-      "order": 4,
+      "order": 5068,
       "mode": 0,
       "inputs": [
         {
           "name": "inputs",
           "type": "AAO_CONFIG",
-          "link": 4
+          "link": 119
         },
         {
           "name": "enabled",
@@ -333,7 +2081,7 @@
         {
           "name": "run",
           "type": "GTRG_RUN",
-          "link": 5
+          "link": 120
         }
       ],
       "outputs": [
@@ -355,25 +2103,25 @@
       ]
     },
     {
-      "id": 6,
+      "id": 5069,
       "type": "ASMOCumulativeEvaluator",
       "title": "ASMO | Cumulative evidence (opt-in)",
       "pos": [
-        620,
-        460
+        6410,
+        1190
       ],
       "size": [
         440,
         350
       ],
       "flags": {},
-      "order": 5,
+      "order": 5069,
       "mode": 0,
       "inputs": [
         {
           "name": "inputs",
           "type": "AAO_CONFIG",
-          "link": 6
+          "link": 121
         },
         {
           "name": "enabled",
@@ -424,60 +2172,581 @@
         "",
         ""
       ]
+    },
+    {
+      "id": 5070,
+      "type": "GTRG/ASMO Live Production Telemetry",
+      "title": "GTRG ASMO - LIVE PRODUCTION TELEMETRY",
+      "pos": [
+        6410,
+        -50
+      ],
+      "size": [
+        650,
+        530
+      ],
+      "flags": {},
+      "order": 5070,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": []
     }
   ],
   "links": [
     [
+      48,
+      18,
       1,
       1,
-      0,
-      3,
-      0,
-      "AAO_CONFIG"
-    ],
-    [
-      2,
-      3,
-      0,
-      2,
-      0,
-      "AAO_CONFIG"
-    ],
-    [
-      3,
-      2,
-      0,
-      4,
       1,
       "STRING"
     ],
     [
+      49,
+      20,
+      0,
+      1,
+      0,
+      "CLIP"
+    ],
+    [
+      50,
+      18,
+      2,
+      2,
+      1,
+      "STRING"
+    ],
+    [
+      51,
+      20,
+      0,
+      2,
+      0,
+      "CLIP"
+    ],
+    [
+      53,
       4,
+      2,
+      3,
+      1,
+      "VAE"
+    ],
+    [
+      54,
+      18,
+      4,
+      5,
+      2,
+      "FLOAT"
+    ],
+    [
+      55,
       1,
       0,
       5,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      56,
+      2,
+      0,
+      5,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      58,
+      18,
+      3,
+      7,
+      0,
+      "INT"
+    ],
+    [
+      62,
+      12,
+      0,
+      11,
+      0,
+      "NOISE"
+    ],
+    [
+      63,
+      9,
+      0,
+      11,
+      1,
+      "GUIDER"
+    ],
+    [
+      64,
+      8,
+      0,
+      11,
+      2,
+      "SAMPLER"
+    ],
+    [
+      65,
+      10,
+      0,
+      11,
+      3,
+      "SIGMAS"
+    ],
+    [
+      66,
+      25,
+      0,
+      11,
+      4,
+      "LATENT"
+    ],
+    [
+      67,
+      27,
+      0,
+      16,
+      0,
+      "AAO_WINDOW"
+    ],
+    [
+      68,
+      16,
+      0,
+      17,
+      0,
+      "AAO_PLAN"
+    ],
+    [
+      69,
+      17,
+      0,
+      18,
+      0,
+      "AAO_PLAN"
+    ],
+    [
+      70,
+      27,
+      1,
+      18,
+      1,
+      "INT"
+    ],
+    [
+      71,
+      28,
+      0,
+      19,
+      0,
+      "IMAGE"
+    ],
+    [
+      72,
+      28,
+      1,
+      19,
+      1,
+      "AAO_RENDER_CONTEXT"
+    ],
+    [
+      73,
+      4,
+      0,
+      22,
+      0,
+      "MODEL"
+    ],
+    [
+      74,
+      4,
+      2,
+      23,
+      0,
+      "VAE"
+    ],
+    [
+      75,
+      6,
+      0,
+      23,
+      1,
+      "IMAGE"
+    ],
+    [
+      76,
+      7,
+      0,
+      23,
+      2,
+      "LATENT"
+    ],
+    [
+      77,
+      18,
+      3,
+      24,
+      1,
+      "INT"
+    ],
+    [
+      78,
+      18,
+      4,
+      24,
+      2,
+      "FLOAT"
+    ],
+    [
+      79,
+      21,
+      0,
+      24,
+      0,
+      "VAE"
+    ],
+    [
+      81,
+      24,
+      0,
+      25,
+      1,
+      "LATENT"
+    ],
+    [
+      82,
+      11,
+      0,
+      26,
+      0,
+      "LATENT"
+    ],
+    [
+      83,
+      15,
+      0,
+      27,
       0,
       "AAO_CONFIG"
     ],
     [
-      5,
-      4,
+      85,
+      18,
+      7,
+      28,
+      1,
+      "AAO_RENDER_CONTEXT"
+    ],
+    [
+      86,
+      18,
       0,
+      28,
+      2,
+      "IMAGE"
+    ],
+    [
+      87,
+      27,
+      2,
+      28,
+      4,
+      "INT"
+    ],
+    [
+      88,
+      19,
+      0,
+      29,
+      0,
+      "IMAGE"
+    ],
+    [
+      89,
+      28,
+      1,
+      29,
+      1,
+      "AAO_RENDER_CONTEXT"
+    ],
+    [
+      90,
+      19,
+      3,
+      29,
+      3,
+      "STRING"
+    ],
+    [
+      91,
+      27,
+      0,
+      29,
+      2,
+      "AAO_WINDOW"
+    ],
+    [
+      92,
+      29,
+      0,
+      30,
+      0,
+      "AAO_CHECKPOINT"
+    ],
+    [
+      93,
+      15,
+      0,
+      5066,
+      0,
+      "AAO_CONFIG"
+    ],
+    [
+      94,
+      30,
+      0,
+      31,
+      1,
+      "STRING"
+    ],
+    [
+      95,
+      18,
+      0,
+      5064,
+      0,
+      "IMAGE"
+    ],
+    [
+      96,
+      5064,
+      0,
+      6,
+      0,
+      "IMAGE"
+    ],
+    [
+      97,
+      5064,
+      0,
+      5062,
+      0,
+      "IMAGE"
+    ],
+    [
+      98,
+      18,
+      3,
+      5062,
+      1,
+      "INT"
+    ],
+    [
+      99,
+      5062,
+      0,
+      5034,
+      0,
+      "STRING"
+    ],
+    [
+      100,
+      22,
+      0,
+      5011,
+      0,
+      "MODEL"
+    ],
+    [
+      101,
+      5011,
+      0,
+      9,
+      0,
+      "MODEL"
+    ],
+    [
+      102,
+      5011,
+      1,
+      5012,
       5,
+      "FLOAT"
+    ],
+    [
+      103,
+      5,
+      0,
+      5012,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      104,
+      5,
+      1,
+      5012,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      105,
+      4,
+      2,
+      5012,
+      2,
+      "VAE"
+    ],
+    [
+      106,
+      23,
+      0,
+      5012,
+      3,
+      "LATENT"
+    ],
+    [
+      107,
+      5034,
+      0,
+      5012,
+      4,
+      "IMAGE"
+    ],
+    [
+      108,
+      5012,
+      0,
+      9,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      109,
+      5012,
+      1,
+      9,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      110,
+      5012,
+      2,
+      25,
+      0,
+      "LATENT"
+    ],
+    [
+      111,
+      5012,
+      0,
+      5013,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      112,
+      5012,
+      1,
+      5013,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      113,
+      26,
+      0,
+      5013,
+      2,
+      "LATENT"
+    ],
+    [
+      114,
+      5013,
+      2,
+      3,
+      0,
+      "LATENT"
+    ],
+    [
+      115,
+      3,
+      0,
+      5065,
+      0,
+      "IMAGE"
+    ],
+    [
+      116,
+      5065,
+      0,
+      28,
+      0,
+      "IMAGE"
+    ],
+    [
+      117,
+      5066,
+      0,
+      31,
+      0,
+      "AAO_CONFIG"
+    ],
+    [
+      118,
+      31,
+      0,
+      5067,
+      1,
+      "STRING"
+    ],
+    [
+      119,
+      15,
+      0,
+      5068,
+      0,
+      "AAO_CONFIG"
+    ],
+    [
+      120,
+      5067,
+      0,
+      5068,
       6,
       "GTRG_RUN"
     ],
     [
-      6,
-      1,
+      121,
+      15,
       0,
-      6,
+      5069,
       0,
       "AAO_CONFIG"
     ]
   ],
   "groups": [],
   "config": {},
-  "extra": {},
+  "extra": {
+    "ds": {
+      "scale": 0.35,
+      "offset": [
+        50,
+        200
+      ]
+    },
+    "frontendVersion": "1.52.7",
+    "VHS_latentpreview": false,
+    "VHS_latentpreviewrate": 0,
+    "VHS_MetadataImage": true,
+    "VHS_KeepIntermediate": true
+  },
   "version": 0.4
 }

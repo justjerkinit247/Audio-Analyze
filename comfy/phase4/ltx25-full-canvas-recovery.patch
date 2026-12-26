@@ -1,0 +1,172 @@
+--- a/phase4/continuation.py
++++ b/phase4/continuation.py
+@@ -94,10 +94,14 @@
+     profile = config.get("motion_profile", BASELINE)
+     if profile not in (BASELINE, *GUIDED_PROFILES):
+         raise ValueError("Unknown motion profile")
+-    if config.get("model") == LTX25 and (profile not in GUIDED_PROFILES or config.get("attempts") != 1 or "canvas" in config):
++    if config.get("model") == LTX25 and (profile not in GUIDED_PROFILES or config.get("attempts") != 1):
+         raise ValueError("LTX 2.5 pilot requires a dedicated guided route and one attempt")
+     if "canvas" in config:
+-        if profile != BASELINE:
++        if config.get("model") == LTX25:
++            if profile != GUIDED:
++                raise ValueError("Connected LTX 2.5 requires the beat-accent guided profile")
++            verify_ltx25_canvas(config["canvas"])
++        elif profile != BASELINE:
+             raise ValueError("Select the dedicated LTX 2.3 API for an automatic IC-LoRA guide")
+         result = copy.deepcopy(config["canvas"])
+         for node in result.values():
+@@ -148,7 +152,8 @@
+     gate = nodes.NODE_CLASS_MAPPINGS["AAOASMOMotionLoop"]
+     module = sys.modules[gate.__module__]
+     plan = dict(config["inputs"],phase4={"motion_profile":config["motion_profile"]})
+-    receipt = module.capture_recipe(DynamicPrompt(recipe),"gate",plan)["positive_route"]
++    gate_id, = (ident for ident,node in recipe.items() if node["class_type"] == "AAOASMOMotionLoop")
++    receipt = module.capture_recipe(DynamicPrompt(recipe),gate_id,plan)["positive_route"]
+     if not receipt.get("guide_route"):
+         raise ValueError("Installed ASMO gate has not verified the motion guide; install current Phase 4 adapter")
+     return receipt
+@@ -336,13 +341,13 @@
+         if model == LTX25:
+             if motion_profile not in GUIDED_PROFILES or attempts != 1:
+                 raise ValueError("LTX 2.5 pilot requires an automatic guide and exactly one attempt")
+-            if prompt and "output_path" in prompt[unique_id]["inputs"]:
+-                raise ValueError("Use the dedicated LTX 2.5 coordinator, not an old connected canvas")
++            if prompt and "output_path" in prompt[unique_id]["inputs"] and motion_profile != GUIDED:
++                raise ValueError("Connected LTX 2.5 requires the beat-accent guided profile")
+             ltx25_preflight()
+         if motion_profile in GUIDED_PROFILES:
+             if model not in (LTX, LTX25) or attempts != 1:
+                 raise ValueError("Automatic IC-LoRA guides require LTX 2.3 or 2.5 and exactly one attempt")
+-            if prompt and "output_path" in prompt[unique_id]["inputs"]:
++            if model != LTX25 and prompt and "output_path" in prompt[unique_id]["inputs"]:
+                 raise ValueError("Use the dedicated LTX 2.3 automatic guide API, not a custom canvas")
+         # GTRG_FOLDER_SEEDS_V14: one independent scene per supplied image.
+         multi_seed = len(inputs["seeds"]) > 1
+@@ -380,7 +385,6 @@
+             raise ValueError("Semantic pilot supports at most four seconds per scene")
+         verify_inputs(config)
+         if motion_profile in GUIDED_PROFILES:
+-            guided_capture_preflight(config,root)
+             config["motion_reference_downscale_factor"] = guided_model_preflight()
+         source = Path(inputs["repo"])/"src"/"audio_analyze"
+         if not source.is_dir():
+@@ -394,7 +398,9 @@
+             canvas = config["canvas"]
+             gate = next(ident for ident, node in canvas.items()
+                         if node["class_type"] == "AAOASMOMotionLoop")
+-            capture_recipe(DynamicPrompt(canvas), gate, inputs)
++            capture_recipe(DynamicPrompt(canvas), gate, dict(inputs,phase4={"motion_profile":motion_profile}))
++        if motion_profile in GUIDED_PROFILES:
++            guided_capture_preflight(config,root)
+ 
+         if model == FAST and "canvas" not in config:
+             raise ValueError("Open the full Version 1.4 FAST production workflow")
+@@ -584,11 +590,12 @@
+     @classmethod
+     def INPUT_TYPES(cls):
+         return {"required":{"images":("IMAGE",),"context":("AAO_RENDER_CONTEXT",),
+-                            "timing":("STRING",),"window":("AAO_WINDOW",)}}
+-
+-    def execute(self,images,context,timing,window):
++                            "timing":("STRING",),"window":("AAO_WINDOW",)},
++                "optional":{"motion_receipt":("STRING",{"forceInput":True})}}
++
++    def execute(self,images,context,timing,window,motion_receipt=None):
+         directory,index = window[:2]
+-        Save().execute(images,context,timing,directory,index)
++        Save().execute(images,context,timing,directory,index,motion_receipt=motion_receipt)
+         return ((directory,index),)
+ 
+ 
+@@ -645,8 +652,69 @@
+     return [width,height]
+ 
+ 
++def verify_ltx25_canvas(canvas):
++    """Require the same guided renderer as the dedicated LTX25 pilot, on the full canvas."""
++    expected = graph({"model":LTX25,"motion_profile":GUIDED,"attempts":1,"fps":24},Path("."),1)
++    mapping = {"ltx25_video_vae":"22","motion_seed":"5064","motion_tracks":"5062",
++               "motion_draw":"5034","motion_lora":"5011","motion_guide":"5012",
++               "motion_crop":"5013","motion_output":"5065","gate":"28"}
++    renderer = set(expected)-{"plan","save","19","18","gate"}
++    for ident in renderer:
++        node = expected[ident]
++        actual = canvas.get(mapping.get(ident,ident),{})
++        if actual.get("class_type") != node["class_type"]:
++            raise ValueError("LTX 2.5 canvas loader/render node mismatch: "+ident)
++        for port,value in node["inputs"].items():
++            if ident == "12" and port == "noise_seed":
++                continue  # retain user's noise seed
++            if isinstance(value,list):
++                value = [mapping.get(value[0],value[0]),value[1]]
++            got = actual["inputs"].get(port)
++            if ident == "4" and port == "unet_name" and isinstance(got,str):
++                got,value = got.replace(chr(92),"/"),value.replace(chr(92),"/")
++            if got != value:
++                raise ValueError("LTX 2.5 canvas input mismatch: "+ident+"."+port)
++    required = {
++        "28":("AAOASMOMotionLoop",{"images":["5065",0],"render_context":["18",7],"seed_image":["18",0],"max_attempts":["27",2]}),
++        "29":("AAOCheckpointAccepted",{"motion_receipt":["5062",1],"window":["27",0]}),
++        "18":("AAOSceneRenderInputs",{"plan":["17",0],"fps":["27",1],"prompt_mode":"asmo_motion"}),
++        "17":("AAOValidatePlan",{"plan":["16",0]}),
++        "16":("AAOWindowPlan",{"window":["27",0]}),
++        "27":("AAOSceneWindow",{"inputs":["15",0]}),
++        "31":("AAOContinuous",{"inputs":["15",0],"model":LTX25,"motion_profile":GUIDED,"attempts":1,"fps":24}),
++    }
++    for ident,(kind,ports) in required.items():
++        actual = canvas.get(ident,{})
++        if actual.get("class_type") != kind or any(actual["inputs"].get(p)!=v for p,v in ports.items()):
++            raise ValueError("LTX 2.5 canvas controller/receipt mismatch: "+ident)
++    expected_ids = {mapping.get(i,i) for i in renderer} | set(required) | {"15","19","30"}
++    if set(canvas) != expected_ids:
++        raise ValueError("Unexpected LTX 2.5 child canvas nodes")
++    if any(n["class_type"] in {"CheckpointLoaderSimple","LoraLoaderModelOnly","LTXAVTextEncoderLoader","LTXVAudioVAELoader"} for n in canvas.values()):
++        raise ValueError("Legacy LTX 2.3 loader in LTX 2.5 route")
++
++
+ def capture_canvas(prompt, controller, model):
+     """Capture the connected production graph, preserving IDs for Comfy execution highlights."""
++    # The readiness node belongs to the OUTER operator prompt, not a child scene.
++    # Keep it connected and executed by ComfyUI on the original prompt. Only the
++    # captured child copy is rewired to the identical source AAO_CONFIG.
++    link = prompt[controller]["inputs"].get("inputs")
++    if isinstance(link, list) and len(link) == 2:
++        gate = prompt.get(link[0], {})
++        if gate.get("class_type") == "GTRGDependencyGate":
++            gate_inputs = gate.get("inputs", {})
++            source = gate_inputs.get("inputs")
++            if (link[1] != 0 or set(gate_inputs) != {"inputs"}
++                    or not isinstance(source, list) or len(source) != 2 or source[1] != 0
++                    or prompt.get(source[0], {}).get("class_type") != "AAOInputs"):
++                raise ValueError("Readiness gate must directly pass one AAOInputs config")
++            windows = [n for n in prompt.values() if n.get("class_type") == "AAOSceneWindow"]
++            if len(windows) != 1 or windows[0]["inputs"].get("inputs") != source:
++                raise ValueError("Readiness gate and scene window must use the same source config")
++            prompt = dict(prompt)
++            prompt[controller] = copy.deepcopy(prompt[controller])
++            prompt[controller]["inputs"]["inputs"] = copy.deepcopy(source)
+     allowed = {n["class_type"] for n in load(HERE/"native_recipe.json").values()}
+     allowed.update({"AAOInputs","AAOSceneWindow","AAOWindowPlan","AAOValidatePlan",
+                     "AAOSceneRenderInputs","AAOASMOMotionLoop","AAOFinishScene",
+@@ -654,6 +722,8 @@
+     allowed.update({"ImageScale", "ASMOAutomaticTrajectoryV1", "LTXVDrawTracks",
+                     "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "LTXVCropGuides"})
+     allowed.update({"CLIPLoader", "LTXVScheduler","ManualSigmas","LTXVAddGuide","LTXVCropGuides","ASMODynamicRGBGuide"})
++    if model == LTX25:
++        allowed.update({"UnetLoaderGGUF","CLIPLoaderGGUF","VAELoader","AAOBeatTracks"})
+     captured = {}
+     def visit(ident,active):
+         if ident in active:
+@@ -695,6 +765,10 @@
+ 
+         ):
+         require(target,port,source,slot)
++
++    if model == LTX25:
++        verify_ltx25_canvas(captured)
++        return captured
+ 
+     guided = model == FAST and any(
+         n["class_type"] == "ASMODynamicRGBGuide"

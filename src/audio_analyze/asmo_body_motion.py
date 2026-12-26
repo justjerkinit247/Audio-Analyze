@@ -274,30 +274,142 @@ def extract_video(video, model):
                           "first_video_pts_seconds": float(origin)}
 
 
+def observe_video(video, model, cues=None):
+    """Collect the same evidence for a standalone video or verified checkpoint."""
+    video_hash, model_hash = _digest(video), _digest(model)
+    frames, size, runtime = extract_video(video, model)
+    if (_digest(video), _digest(model)) != (video_hash, model_hash):
+        raise ValueError("Video or model changed during observation")
+    report = analyze_trace(frames, *size, cues=cues)
+    report["provenance"] = dict(video_sha256=video_hash, pose_model_sha256=model_hash,
+                                observer_source_sha256=_digest(Path(__file__)), **runtime)
+    return report
+
+
+def _bound_file(root, relative):
+    path = (root / relative).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError("Missing or redirected GTRG artifact: " + str(relative))
+    return path
+
+
+def observe_completed_run(run_directory, model, scene_cues=None):
+    """Read exact retained scene checkpoints of a completed Phase 4 run.
+
+    No renderer, memory write, or score promotion. Cue maps are explicit
+    body-part annotations, not inferred from generic beat timestamps.
+    """
+    root = Path(run_directory).resolve()
+    manifest_path = _bound_file(root, "manifest.json")
+    status_path = _bound_file(root, "status.json")
+    manifest_bytes, status_bytes = manifest_path.read_bytes(), status_path.read_bytes()
+    manifest, status = json.loads(manifest_bytes), json.loads(status_bytes)
+    if status.get("state") not in {"complete", "complete_draft"}:
+        raise ValueError("GTRG run is not complete")
+    config = manifest["config"]
+    windows = config["windows"]
+    fps = config["fps"]
+    if type(fps) is not int or not 1 <= fps <= 120 or not 1 <= len(windows) <= 20:
+        raise ValueError("Invalid GTRG run timeline")
+    if status.get("completed_scenes") != len(windows):
+        raise ValueError("Incomplete GTRG checkpoint set")
+    export = status["export"]
+    export_path = _bound_file(root, Path(export["path"]).name)
+    if (Path(export["path"]).resolve() != export_path or
+            export_path.name not in {"continuous.mp4", "continuous-draft.mp4"} or
+            _digest(export_path) != export["sha256"]):
+        raise ValueError("GTRG export binding failed")
+    if scene_cues is None:
+        scene_cues = {}
+    if not isinstance(scene_cues, dict) or set(scene_cues) - {str(i) for i in range(1,len(windows)+1)}:
+        raise ValueError("Cue map must use explicit scene indices")
+    receipts = []
+    cursor = 0
+    for i, window in enumerate(windows, 1):
+        count = window["count"]
+        if (window["index"] != i or window["start"] != cursor or
+                type(count) is not int or count < 2 or window["end"] != cursor + count):
+            raise ValueError("Invalid retained scene interval")
+        cursor += count
+        receipt_path = _bound_file(root, f"scene_{i:03}/accepted.json")
+        receipt_bytes = receipt_path.read_bytes()
+        receipt = json.loads(receipt_bytes)
+        if receipt["key"] != manifest["key"] or receipt["window"] != window:
+            raise ValueError("Checkpoint belongs to another run")
+        video = _bound_file(root, f"scene_{i:03}/scene.mkv")
+        anchor = _bound_file(root, f"scene_{i:03}/anchor.png")
+        if (_digest(video) != receipt["hashes"]["scene.mkv"] or
+                _digest(anchor) != receipt["hashes"]["anchor.png"]):
+            raise ValueError("Checkpoint hash mismatch")
+        quality = receipt.get("quality_status")
+        if quality not in {"machine_accepted", "draft"}:
+            raise ValueError("Unsupported checkpoint quality classification")
+        receipts.append((window, receipt_path, receipt_bytes, video, anchor, receipt))
+    if export["frames"] != cursor or export.get("fps") != fps:
+        raise ValueError("Export frame count or FPS differs from the checkpoints")
+    drafts = [w["index"] for w, _, _, _, _, r in receipts if r["quality_status"] == "draft"]
+    expected = "draft" if drafts else "machine_accepted"
+    if (status["state"] != ("complete_draft" if drafts else "complete") or
+            status.get("quality_status") != expected or export.get("quality_status") != expected
+            or export.get("draft_scenes") != drafts
+            or export_path.name != ("continuous-draft.mp4" if drafts else "continuous.mp4")):
+        raise ValueError("Run and checkpoint quality classifications disagree")
+    model_hash = _digest(model)
+    result = []
+    for window, receipt_path, receipt_bytes, video, anchor, receipt in receipts:
+        i = window["index"]
+        observed = observe_video(video, model, scene_cues.get(str(i)))
+        times = observed["timestamps_seconds"]
+        if (len(times) != window["count"] or any(abs(t - j/fps) > .00051 for j,t in enumerate(times))):
+            raise ValueError("Observed checkpoint clock differs from the retained timeline")
+        if (observed["provenance"]["video_sha256"] != receipt["hashes"]["scene.mkv"] or
+                observed["provenance"]["pose_model_sha256"] != model_hash):
+            raise ValueError("Observation source binding failed")
+        result.append(dict(scene=i, master_start_seconds=window["start"]/fps,
+                           master_end_seconds=window["end"]/fps,
+                           checkpoint_sha256=hashlib.sha256(receipt_bytes).hexdigest(),
+                           quality_status=receipt["quality_status"], observation=observed))
+    # Recheck every bound input after inference, including receipts and anchors.
+    if (manifest_path.read_bytes() != manifest_bytes or status_path.read_bytes() != status_bytes
+            or _digest(export_path) != export["sha256"] or _digest(model) != model_hash):
+        raise ValueError("Completed run or model changed during observation")
+    for _, path, receipt_bytes, video, anchor, receipt in receipts:
+        if (path.read_bytes() != receipt_bytes or _digest(video) != receipt["hashes"]["scene.mkv"]
+                or _digest(anchor) != receipt["hashes"]["anchor.png"]):
+            raise ValueError("Checkpoint changed during observation")
+    return dict(observer_version=OBSERVER_VERSION, status="diagnostic_only",
+                promotion_allowed=False, run_state=status["state"], fps=fps,
+                retained_frames=cursor, scenes=result,
+                provenance=dict(manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest(),
+                                status_sha256=hashlib.sha256(status_bytes).hexdigest(),
+                                export_sha256=export["sha256"], pose_model_sha256=model_hash,
+                                observer_source_sha256=_digest(Path(__file__))),
+                limitations=["Per-scene 2D measurements; no proof of identity or scene-boundary continuity",
+                             "Explicit body-part cue timestamps only; no audio sync certification",
+                             "Draft checkpoints remain draft; not calibrated for policy promotion"])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--video", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--video", type=Path)
+    source.add_argument("--run-directory", type=Path, help="Completed GTRG Phase 4 run")
     parser.add_argument("--pose-model", type=Path, required=True, help="Existing local Pose Landmarker .task asset")
-    parser.add_argument("--cues", type=Path, help="Optional JSON map of metric names to seconds from first video frame")
+    parser.add_argument("--cues", type=Path, help="Metric-to-times map, or scene-index to metric map for a run")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.out.exists():
         raise FileExistsError("Refusing to overwrite existing observer report")
-    video_hash, model_hash = _digest(args.video), _digest(args.pose_model)
     cue_bytes = args.cues.read_bytes() if args.cues else None
     cues = json.loads(cue_bytes) if cue_bytes is not None else None
-    frames, size, runtime = extract_video(args.video, args.pose_model)
-    if (_digest(args.video), _digest(args.pose_model)) != (video_hash, model_hash):
-        raise ValueError("Video or model changed during observation")
-    report = analyze_trace(frames, *size, cues=cues)
-    report["provenance"] = dict(video_sha256=video_hash, pose_model_sha256=model_hash,
-                                cues_sha256=hashlib.sha256(cue_bytes).hexdigest() if cue_bytes else None,
-                                observer_source_sha256=_digest(Path(__file__)), **runtime)
+    report = (observe_completed_run(args.run_directory, args.pose_model, cues)
+              if args.run_directory else observe_video(args.video, args.pose_model, cues))
+    report["provenance"]["cues_sha256"] = hashlib.sha256(cue_bytes).hexdigest() if cue_bytes is not None else None
     payload = json.dumps(report, indent=2, allow_nan=False)+"\n"
     with args.out.open("x",encoding="utf-8") as stream:
         stream.write(payload)
     print(f"Diagnostic only: {args.out}")
 
 
-if __name__ == "__main__":
+if __name__=="__main__":
     main()

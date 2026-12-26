@@ -93,3 +93,7 @@ CPU cost, precision/recall, signed timing error, visibility coverage and
 failure modes before linking to the existing adaptive evaluator. A 2D
 observer alone cannot certify hip rolls. Later compare complementary pose,
 tracking and semantic vision cues and verify real audio offsets.
+
+## GTRG checkpoint handoff (alpha.4)
+
+The existing CLI also accepts `--run-directory <completed Phase 4 run>` instead of `--video`. It verifies the terminal state, exact export, ordered retained checkpoints, anchors, master frame clock, declared quality classification and model/source hashes. Each scene receives an independent CPU observation on the actual retained frames. `--cues` in run mode is a map keyed by scene index, each value the same explicit body-part metric-to-times map used by standalone mode. Do not infer choreography cues from generic beat times. No scoring across cuts, audio-sync certification or automatic promotion. Real inference and calibration remain unverified.

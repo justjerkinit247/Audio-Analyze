@@ -30,7 +30,7 @@ app.registerExtension({
                     const status = await response.json();
                     if (generation !== current || !node.graph) return;
                     display.value = status.text;
-                    if (terminal.has(status.state)) return;
+                    if (terminal.has(status.state) && (!status.observation_state || ["complete", "failed", "stopped", "timed_out"].includes(status.observation_state))) return;
                 } catch {
                     display.value = "Run status temporarily unavailable.";
                 }

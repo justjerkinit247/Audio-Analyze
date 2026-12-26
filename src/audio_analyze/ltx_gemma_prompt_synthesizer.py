@@ -57,11 +57,11 @@ WATER_GROUND_CONTACT_NEGATIVES = {
 
 VISUAL_DESCRIPTION_SYSTEM = """You are Gemma's visual-description stage for an LTX image-to-video prompt.
 
-Return ONLY the rich visual description that belongs inside the final [SEED_IMAGE_DESCRIPTION] section.
+Return ONLY the rich visual description as plain descriptive prose. Begin directly with the visible subject or scene.
 Do not return any section label, heading, bullet list, code fence, character count, note, introduction, conclusion, or request for feedback.
-Never output any of these reserved strings: [SUBJECT_LOCK], [SEED_IMAGE_DESCRIPTION], [AUDIO_TIMING], [TAP_SYNC], [MOTION_PROMPT], [NEGATIVE_PROMPT].
+Never output bracketed control labels or other prompt sections.
 
-Your response will be inserted into a Python-owned final LTX prompt envelope VERBATIM. Python will not rewrite, summarize, truncate, or otherwise alter your descriptive wording after you return it.
+Your descriptive prose will be inserted into a Python-owned final LTX prompt envelope. Python preserves the prose, can remove a single accidentally echoed leading visual-section label, and rejects other control labels or invalid content. Do not emit the label.
 
 HARD CHARACTER LIMIT: {description_max_chars} Unicode characters total, including spaces and line breaks.
 TARGET: use as much of the available allowance as naturally useful, but never exceed {description_max_chars} characters.
@@ -119,6 +119,28 @@ def _clean_response(text: str) -> str:
     if fence:
         value = fence.group(1).strip()
     return value
+
+
+_LEADING_SEED_MARKER = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\*\*|__)?"
+    + re.escape(SEED_IMAGE_DESCRIPTION_MARKER)
+    + r"(?:\*\*|__)?(?:\s*[:\-])?\s*"
+)
+
+
+def _normalize_visual_response(text: str) -> tuple[str, str | None]:
+    """Remove one harmless leading wrapper without rewriting descriptive prose.
+
+    Gemma occasionally repeats the exact section label requested by the system even
+    after being told to omit it. A single leading seed-description label is safe to
+    remove because Python owns that envelope. Any remaining reserved marker is still
+    rejected by the normal validation path.
+    """
+    value = _clean_response(text)
+    normalized, count = _LEADING_SEED_MARKER.subn("", value, count=1)
+    if count:
+        return normalized.strip(), "removed_leading_seed_description_marker"
+    return value, None
 
 
 def _clean_inline(value: Any) -> str:
@@ -453,14 +475,17 @@ def _visual_user_prompt(
     description_target_min: int,
     description_target_max: int,
     previous_length: int | None = None,
+    previous_had_marker: bool = False,
 ) -> str:
     correction = ""
     if attempt > 1:
         correction = (
             f"\nYour previous response was {previous_length} characters. "
-            f"Rewrite it so it is no more than {description_max_chars} characters. "
+            f"Return a complete description of no more than {description_max_chars} characters. "
             "Do not include any section label or reserved marker."
         )
+        if previous_had_marker:
+            correction += " Your previous response included a control label. Start directly with descriptive prose."
     return (
         "Create the final visual description from the complete native analysis below.\n"
         f"HARD MAXIMUM BEFORE YOU BEGIN: {description_max_chars} Unicode characters.\n"
@@ -516,6 +541,7 @@ def synthesize_final_ltx_prompt(
 
     attempts: list[dict[str, Any]] = []
     previous_length: int | None = None
+    previous_had_marker = False
     for attempt in range(1, max(1, int(max_attempts)) + 1):
         raw = local_client.chat_text(
             system,
@@ -526,9 +552,21 @@ def synthesize_final_ltx_prompt(
                 description_target_min=description_target_min,
                 description_target_max=description_target_max,
                 previous_length=previous_length,
+                previous_had_marker=previous_had_marker,
             ),
         )
-        visual = _clean_response(raw)
+        cleaned = _clean_response(raw)
+        invalid_heading = (
+            cleaned.startswith(SEED_IMAGE_DESCRIPTION_MARKER)
+            and len(cleaned) > len(SEED_IMAGE_DESCRIPTION_MARKER)
+            and not cleaned[len(SEED_IMAGE_DESCRIPTION_MARKER)].isspace()
+            and cleaned[len(SEED_IMAGE_DESCRIPTION_MARKER)] != ":"
+        )
+        if invalid_heading:
+            visual, normalization = cleaned, None
+        else:
+            visual, normalization = _normalize_visual_response(raw)
+        removed_visual_heading = normalization == "removed_leading_seed_description_marker"
         visual_problems: list[str] = []
         if not visual:
             visual_problems.append("Gemma returned an empty visual description")
@@ -548,12 +586,15 @@ def synthesize_final_ltx_prompt(
                 "attempt": attempt,
                 "response_mode": "bounded_visual_description",
                 "raw_char_count": len(str(raw or "")),
+                "removed_leading_visual_heading": removed_visual_heading,
                 "visual_description_char_count": len(visual),
                 "description_char_limit_given_before_generation": description_max_chars,
+                "normalization": normalization,
                 "problems": list(visual_problems),
             }
         )
         if visual_problems:
+            previous_had_marker = any(marker in visual for marker in REQUIRED_MARKERS)
             previous_length = len(visual)
             continue
 
@@ -583,7 +624,9 @@ def synthesize_final_ltx_prompt(
             "description_char_limit_given_before_generation": description_max_chars,
             "description_target_min_chars": description_target_min,
             "description_target_max_chars": description_target_max,
-            "description_modified_after_generation": False,
+            "description_modified_after_generation": normalization is not None,
+            "description_normalization": normalization,
+            "removed_leading_visual_heading": removed_visual_heading,
             "hard_limit_chars": int(max_chars),
             "target_min_chars": int(target_min),
             "target_max_chars": int(target_max),

@@ -3,6 +3,11 @@
 Gospel Twerk Reel Generator — independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.14.0-alpha.7 — 2026-12-20
+
+- Draft restoration of the original 36-node motion-gate production canvas, with four diagnostics and preserved live telemetry; automatic naming and one attempt. Exact recovered-source capture normalization proposed and tested offline, not installed or added to recognized adapter fingerprints. Full-canvas live validation remains required.
+- Existing Body Motion Observer can schedule a single CPU post-processing observation on a linked GTRG run, wait for terminal rendering status, and display its progress without requeuing the renderer. Explicit model/interpreter required; no automatic retry, no adapter change. Exact prior diagnostic package can be upgraded with a backup and without altering any workflow.
+
 ## 0.14.0-alpha.6 — 2026-12-20
 
 - Add visible dependency readiness, live run status and opt-in CPU body motion / cumulative evidence nodes to the existing native editor graph. Retain renderer and API graph, default model/settings, and ASMO version. Install as a separate package without overwriting workstation workflows. Workstation registration and live rendering remain to be verified.

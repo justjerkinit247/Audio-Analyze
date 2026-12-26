@@ -4,6 +4,10 @@ Adaptive Semantic Motion Orchestration — independently versioned motion,
 semantic planning, evaluation and adaptive learning engine.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.6.0-alpha.4 — 2026-12-20
+
+- Extend the existing body motion observer to consume a completed Phase 4 run's exact retained scene checkpoints, with manifest, export, checkpoint, model and timestamp bindings. Draft status remains explicit; no calibrated scores or policy promotion. Synthetic/mocked CPU validation only.
+
 ## 0.6.0-alpha.3 — 2026-12-20
 
 - Adds [cumulative policy experiment](docs/asmo_cumulative_experiment.md):

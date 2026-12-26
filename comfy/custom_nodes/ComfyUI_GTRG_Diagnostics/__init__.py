@@ -6,10 +6,13 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
+import time
 import uuid
 
 WEB_DIRECTORY = "./web"
 TERMINAL = {"complete", "complete_draft", "failed", "review_required"}
+OBSERVATION_TERMINAL = {"complete", "failed", "stopped", "timed_out"}
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 
@@ -37,11 +40,31 @@ def _snapshot(name):
     return {"name": name, "status": data, "path": str(path)}
 
 
+def _observation_state(run):
+    root = Path(run["path"]).parent
+    directory = root / "asmo_body_observation"
+    if not directory.exists():
+        return None
+    if directory.resolve().parent != root or directory.is_symlink():
+        return {"state": "failed", "detail": "Observation directory redirected"}
+    status = directory / "status.json"
+    if not status.is_file():
+        return {"state": "scheduled"}
+    if status.resolve().parent != directory or status.is_symlink():
+        return {"state": "failed", "detail": "Observation status redirected"}
+    return json.loads(status.read_text(encoding="utf-8"))
+
+
 def _summary(run):
     data = run["status"]
-    return "\n".join([f'Run: {run["name"]}', f'State: {data.get("state", "unknown")}',
-                      f'Completed scenes: {data.get("completed_scenes", 0)}',
-                      f'Scene: {data.get("scene", "-")}', str(data.get("error", ""))[:1000]]).strip()
+    lines = [f'Run: {run["name"]}', f'State: {data.get("state", "unknown")}',
+             f'Completed scenes: {data.get("completed_scenes", 0)}',
+             f'Scene: {data.get("scene", "-")}', str(data.get("error", ""))[:1000]]
+    observation = _observation_state(run)
+    if observation:
+        lines += ["ASMO CPU observation: " + str(observation.get("state", "unknown")),
+                  str(observation.get("detail", ""))[:1000]]
+    return "\n".join(lines).strip()
 
 
 def _result(value, message, **ui):
@@ -100,6 +123,79 @@ def _verified_video(run):
     if h.hexdigest() != export.get("sha256"):
         raise ValueError("Export hash mismatch")
     return path
+
+
+def _digest(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _observation_status(directory, state, detail=""):
+    tmp = directory / (uuid.uuid4().hex + ".tmp")
+    try:
+        with tmp.open("x", encoding="utf-8") as f:
+            json.dump({"state": state, "detail": detail}, f)
+        tmp.replace(directory / "status.json")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _observe_after_run(name, directory, repo, python, model, cues, sealed, timeout=14400):
+    """No Comfy queue submission or rendering; wait on the existing coordinator."""
+    deadline = time.monotonic() + timeout
+    report = directory / "body_motion.json"
+    try:
+        while True:
+            run = _snapshot(name)
+            state = run["status"].get("state")
+            if state in {"failed", "review_required"}:
+                _observation_status(directory, "stopped", f"Render state: {state}. No observation performed.")
+                return
+            if state in {"complete", "complete_draft"}:
+                break
+            if time.monotonic() >= deadline:
+                _observation_status(directory, "timed_out", "Render did not reach completion; no retry.")
+                return
+            time.sleep(3)
+        if any(_digest(path) != sha for path, sha in sealed.items()):
+            raise ValueError("Observer source, pose model or cue input changed while waiting")
+        _observation_status(directory, "observing")
+        args = [python, "-m", "audio_analyze.asmo_body_motion", "--run-directory",
+                Path(run["path"]).parent, "--pose-model", model, "--out", report]
+        if cues:
+            args += ["--cues", cues]
+        _run(args, repo, directory, "body_motion", 300)
+        evidence = json.loads(report.read_text(encoding="utf-8"))
+        if (evidence.get("status") != "diagnostic_only" or evidence.get("promotion_allowed") is not False
+                or any(_digest(path) != sha for path, sha in sealed.items())):
+            raise ValueError("Unexpected or changed observation evidence")
+        _observation_status(directory, "complete", "Scene observations saved; no policy promotion. " + str(report))
+    except Exception as exc:
+        _observation_status(directory, "failed", str(exc)[:1000])
+
+
+def _schedule_observation(run, repo, python, model, cues):
+    name = run["name"]
+    latest = _snapshot(name)
+    if latest["status"].get("state") in {"failed", "review_required"}:
+        return "Run failed or requires review; no observation scheduled."
+    root = Path(latest["path"]).parent
+    directory = root / "asmo_body_observation"
+    # A durable per-run reservation also prevents duplicate scheduling on requeue.
+    sealed = {p: _digest(p) for p in (repo/"src/audio_analyze/asmo_body_motion.py", model, *([cues] if cues else []))}
+    try:
+        directory.mkdir(exist_ok=False)
+    except FileExistsError:
+        return "Observation already reserved for this run; no automatic retry."
+    _observation_status(directory, "scheduled")
+    try:
+        threading.Thread(target=_observe_after_run,
+                         args=(name, directory, repo, python, model, cues, sealed),
+                         daemon=True, name="GTRG-ASMO-observation").start()
+    except Exception as exc:
+        _observation_status(directory, "failed", str(exc)[:1000])
+        raise
+    return "CPU observation scheduled for exact scene checkpoints after render completion."
 
 
 class _Fresh:
@@ -183,12 +279,19 @@ class ASMOBodyMotionObserver(_Fresh):
             return _result("", "Disabled: no clip inspection or inference.")
         if video_path and run:
             raise ValueError("Select either a direct video or a linked run")
-        video = _file(video_path, "Video") if video_path else (_verified_video(run) if run else None)
-        if video is None:
-            return _result("", "No verified completed video yet; evaluate after generation.")
+        if not video_path and not run:
+            return _result("", "Select a linked run or direct video.")
+        if run and not pose_model:
+            return _result("", "Set the local pose .task model to schedule observation.")
         repo = _repo(inputs)
         python = _python(inputs, project_python)
         model = _file(pose_model, "Local pose .task model")
+        if run:
+            cues = _file(cues_path, "Per-scene cue JSON") if cues_path else None
+            message = _schedule_observation(run, repo, python, model, cues)
+            # Report output must not imply the file already exists.
+            return _result("", message, gtrg_run=[run["name"]])
+        video = _file(video_path, "Video")
         directory = _report_dir(repo)
         report = directory / "body_motion.json"
         args = [python, "-m", "audio_analyze.asmo_body_motion", "--video", video,
@@ -231,9 +334,30 @@ class ASMOCumulativeEvaluator(_Fresh):
         return _result(str(report), f"Decision: {decision}\n{report}\nNo automatic promotion.")
 
 
+class GTRGClipDuration:
+    CATEGORY = "GTRG/Timing"
+    FUNCTION = "execute"
+    RETURN_TYPES = ("FLOAT", "INT")
+    RETURN_NAMES = ("duration", "fps")
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "seconds": ("FLOAT", {"default": 4.0, "min": 0.5, "max": 120.0, "step": 0.1}),
+            "fps": ("INT", {"default": 24, "min": 1, "max": 60}),
+        }}
+
+    def execute(self, seconds, fps):
+        # Preserve requested timeline duration; the coordinator owns model alignment.
+        if not 0.5 <= seconds <= 120 or not 1 <= fps <= 60:
+            raise ValueError("Invalid clip duration or frame rate")
+        return (float(seconds), int(fps))
+
+
 NODE_CLASS_MAPPINGS = {cls.__name__: cls for cls in (
-    GTRGDependencyGate, GTRGRunStatus, ASMOBodyMotionObserver, ASMOCumulativeEvaluator)}
+    GTRGDependencyGate, GTRGRunStatus, ASMOBodyMotionObserver, ASMOCumulativeEvaluator, GTRGClipDuration)}
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "GTRGClipDuration": "GTRG | Clip Duration",
     "GTRGDependencyGate": "GTRG | Dependency Readiness",
     "GTRGRunStatus": "GTRG | Run Status",
     "ASMOBodyMotionObserver": "ASMO | Body Motion Observer (CPU)",
@@ -252,7 +376,9 @@ def _register():
     async def status(request):
         try:
             run = _snapshot(request.query.get("run", ""))
-            return web.json_response({"text": _summary(run), "state": run["status"].get("state")})
+            observation = _observation_state(run)
+            return web.json_response({"text": _summary(run), "state": run["status"].get("state"),
+                                      "observation_state": observation.get("state") if observation else None})
         except (OSError, ValueError, TypeError, UnicodeError):
             return web.json_response({"text": "Run status unavailable"}, status=404)
 

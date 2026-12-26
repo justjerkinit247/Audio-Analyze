@@ -2,6 +2,7 @@
 from pathlib import Path
 from datetime import datetime
 import argparse
+import ast
 import shutil
 import os
 import subprocess
@@ -35,19 +36,7 @@ HOOKS = {
                     render_frames=w["generated"], output_frames=w["count"], output_seconds=w["count"]/fps,
                     trimmed_seconds=w["trailing"]/fps, motion_sync_verified=False)
     window = scene["scene"]'''),
-        ('        offset = 0 if "phase4" in plan else first', '''        if "phase4" in plan:
-            from .phase4.timeline import trim
-            meta = plan["phase4"]
-            w = meta["window"]
-            if sample_rate != meta["rate"]:
-                raise ValueError("Soundtrack sample rate changed")
-            first, samples = w["audio_start"], w["audio_end"] - w["audio_start"]
-            if "asmo_review" in render_context:
-                if len(images) != count or render_context["asmo_review"]["decision"] != "accept":
-                    raise ValueError("Invalid accepted scene")
-            else:
-                images = trim(images, w)
-        offset = 0 if "phase4" in plan else first''')],
+],
     "ComfyUI_AudioAnalyze_RenderBridge/asmo_loop.py": [
         ("def verify_positive_route(nodes, scene_source, plan):\n    return learning_module(plan).verify_positive_route(nodes,scene_source)", """from .phase4.motion import GUIDED_CAPTURE_TYPES, GUIDED_PROFILES, verify_guided_route
 CLONE_TYPES.update(GUIDED_CAPTURE_TYPES)
@@ -82,6 +71,35 @@ def verify_positive_route(nodes, scene_source, plan):
             user += "\\nMaster output frame interval: " + str((phase['window']['start'], phase['window']['end']))
         payload=client._chat_payload''')]
 }
+
+
+# Preserve legacy full-ASMO behavior; offer explicit, bounded processing modes.
+HOOKS["ComfyUI_AudioAnalyze_RenderBridge/asmo_loop.py"].extend([
+    ('from .nodes import checked_scene, timing, FinishScene',
+     'from .nodes import checked_scene, timing, FinishScene\nfrom .phase4.production_modes import MODES, mode_flags, native_handoff'),
+    ("'experiment_fixed_noise_seed':('BOOLEAN',{'default':False})},",
+     "'experiment_fixed_noise_seed':('BOOLEAN',{'default':False}),\n                             'asmo_mode':(list(MODES),{'default':'full_asmo','tooltip':'Native skips review, learning, retiming and retry; other modes enable selected capabilities.'})},"),
+    ("experiment_retry_uncertain=False, experiment_fixed_noise_seed=False, narrative_timing_mode='beat_sync'):",
+     "experiment_retry_uncertain=False, experiment_fixed_noise_seed=False, narrative_timing_mode='beat_sync', asmo_mode='full_asmo'):"),
+    ('        state=state or dict(attempt=1, started=time.time(), history=[], recipe=capture_recipe(dynprompt,unique_id,plan),',
+     "        policy=mode_flags(asmo_mode)\n        if asmo_mode != 'full_asmo':\n            if 'phase4' not in plan:\n                raise ValueError('Selectable processing modes require a Phase 4 workflow.')\n            if state is not None:\n                raise ValueError('Single-pass production modes cannot resume an ASMO retry.')\n            max_attempts=1\n            experiment_retry_uncertain=False\n        state=state or dict(attempt=1, started=time.time(), history=[], recipe=capture_recipe(dynprompt,unique_id,plan),"),
+    ('        trimmed,audio,fps,clock=FinishScene().execute(images,render_context)',
+     '        if not policy.review:\n            return native_handoff(images,render_context,receipt)\n        trimmed,audio,fps,clock=FinishScene().execute(images,render_context)'),
+    ("        if (not narrative_enabled and beat.get('status') == 'measured' and not beat['screen_passed']",
+     "        if (policy.retime and not narrative_enabled and beat.get('status') == 'measured' and not beat['screen_passed']"),
+    ("        elif not narrative_enabled and beat.get('status') == 'measured' and not beat['screen_passed']:",
+     "        elif policy.retime and not narrative_enabled and beat.get('status') == 'measured' and not beat['screen_passed']:"),
+    ("        sheet=Image.new('RGB',(256*3,(frames[0].shape[0]+24)*2),'#151b23')",
+     "        if not policy.retime:\n            edit['reason']='Timing correction disabled by selected processing mode.'\n        sheet=Image.new('RGB',(256*3,(frames[0].shape[0]+24)*2),'#151b23')"),
+    ("        learned=call_worker(plan,'asmo_record',scene=scene,event_id=event_id,verdict=verdict,metrics=metrics,recipe=controls)",
+     "        learned=(call_worker(plan,'asmo_record',scene=scene,event_id=event_id,verdict=verdict,metrics=metrics,recipe=controls)\n                 if policy.learn else dict(status='disabled',reason='selected_processing_mode'))"),
+    ('        if not narrative_enabled:\n            decision=experimental_retry_decision',
+     '        if policy.retry and not narrative_enabled:\n            decision=experimental_retry_decision'),
+    ('        report=dict(render_controls=controls, timing_edit=edit, narrative_timing_mode=narrative_timing_mode,',
+     '        report=dict(asmo_mode=asmo_mode, render_controls=controls, timing_edit=edit, narrative_timing_mode=narrative_timing_mode,'),
+    ("        if ('phase4' in plan and not narrative_enabled\n                and not experiment_retry_uncertain\n                and decision in ('review_required', 'failed_attempt_limit', 'retry')):",
+     "        if ('phase4' in plan and (not policy.retry or\n                (not narrative_enabled and not experiment_retry_uncertain))\n                and decision in ('review_required', 'failed_attempt_limit', 'retry')):"),
+])
 
 
 def coordinate_repair(value, patch_path):
@@ -126,7 +144,49 @@ def has_continuation_context_v2(value):
     return all(fragment in value for fragment in required)
 
 
-def install(custom, *, repair_coordinates=False):
+def has_phase4_scene_context(value):
+    """Recognize the phase4 scene injection even when later motion overrides follow it."""
+    required = (
+        "scene = core.select_scene(plan, clip_index)",
+        "if 'phase4' in plan:",
+        "scene['phase4'] = plan['phase4']",
+        "return scene",
+    )
+    return all(fragment in value for fragment in required)
+
+
+
+FINISH_LEGACY = '        if "phase4" in plan:\n            from .phase4.timeline import trim\n            meta = plan["phase4"]\n            w = meta["window"]\n            if sample_rate != meta["rate"]:\n                raise ValueError("Soundtrack sample rate changed")\n            first, samples = w["audio_start"], w["audio_end"] - w["audio_start"]\n            if "asmo_review" in render_context:\n                if len(images) != count or render_context["asmo_review"]["decision"] != "accept":\n                    raise ValueError("Invalid accepted scene")\n            else:\n                images = trim(images, w)\n'
+FINISH_CURRENT = '        if "phase4" in plan:\n            from .phase4.timeline import trim\n            meta = plan["phase4"]\n            w = meta["window"]\n            if sample_rate != meta["rate"]:\n                raise ValueError("Soundtrack sample rate changed")\n            first, samples = w["audio_start"], w["audio_end"] - w["audio_start"]\n            if "asmo_review" in render_context:\n                from .phase4.storage import checkpoint_quality\n                if len(images) != count:\n                    raise ValueError("Invalid checkpoint frame count")\n                checkpoint_quality(render_context["asmo_review"])\n            else:\n                images = trim(images, w)\n'
+FINISH_OFFSET = '        offset = 0 if "phase4" in plan else first'
+
+
+def normalize_finish_scene(value):
+    """Install exactly one frame handoff; migrate both known historical hooks."""
+    prefix, marker, tail = value.partition("class FinishScene:")
+    if not marker or tail.count(FINISH_OFFSET) != 1:
+        raise ValueError("Unexpected FinishScene offset; refusing an ambiguous repair")
+    before, after = tail.split(FINISH_OFFSET, 1)
+    # An earlier baseline repair inserted the current hook ahead of the
+    # legacy hook. Remove only exact known blocks immediately before offset.
+    while True:
+        for block in (FINISH_CURRENT, FINISH_LEGACY):
+            if before.endswith(block):
+                before = before[:-len(block)]
+                break
+        else:
+            break
+    updated = prefix + marker + before + FINISH_CURRENT + FINISH_OFFSET + after
+    tree = ast.parse(updated)
+    finish, = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "FinishScene"]
+    execute, = [node for node in finish.body if isinstance(node, ast.FunctionDef) and node.name == "execute"]
+    trims = [node for node in ast.walk(execute) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == "trim"]
+    if len(trims) != 1:
+        raise ValueError("Unexpected additional FinishScene trim; refusing an ambiguous repair")
+    return updated
+
+def prepare_edits(custom, *, repair_coordinates=False):
     edits = {}
     for relative, pairs in HOOKS.items():
         path = custom/relative
@@ -146,15 +206,32 @@ def install(custom, *, repair_coordinates=False):
                 # The audited V2 worker already supplies the identity and frame
                 # interval without repeating rejected historical motion prose.
                 continue
+            if (relative.endswith("/nodes.py")
+                    and old == "return core.select_scene(plan, clip_index)"
+                    and has_phase4_scene_context(value)):
+                continue
             if value.count(old) != 1:
                 raise ValueError(f"Unexpected installed version of {relative}: {old}")
             value = value.replace(old,new)
+        if relative.endswith("/nodes.py"):
+            value = normalize_finish_scene(value)
         compile(value,str(path),"exec")
         edits[path] = value.replace("\n",newline).encode()
     package = custom/"ComfyUI_AudioAnalyze_RenderBridge"/"phase4"
-    package.mkdir(exist_ok=True)
-    for name in ("timeline.py","storage.py","continuation.py","motion.py","semantic_motion.py","native_recipe.json"):
+    edits[package/"production_modes.py"] = (HERE/"production_modes.py").read_bytes()
+    for name in ("timeline.py","storage.py","continuation.py","motion.py","semantic_motion.py",
+                 "operator_review.py","review_routes.py","native_recipe.json"):
         edits[package/name] = (HERE/name).read_bytes()
+    web = custom/"ComfyUI_AudioAnalyze_RenderBridge"/"phase4_web"
+    for name in ("run.js", "run_state.js", "gtrg_live_monitor.js"):
+        edits[web/name] = (HERE/"web"/name).read_bytes()
+    return edits
+
+
+def install(custom, *, repair_coordinates=False):
+    edits = prepare_edits(custom, repair_coordinates=repair_coordinates)
+    for path in edits:
+        path.parent.mkdir(exist_ok=True)
     backup = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     for path,data in edits.items():
         if path.exists():
