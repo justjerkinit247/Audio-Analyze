@@ -11,14 +11,22 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "ComfyUI_GTRG_Diagnostics"
 WORKFLOW = "GTRG ASMO Final LTX 2.3 Native Local Version 1.4.json"
-NEW_NAME = "GTRG ASMO - GTRG 0.14.0-alpha.7 - ASMO 0.6.0-alpha.4.json"
 PREVIOUS = {
     "__init__.py": "1785baa3989a885ec803c56ca2172853b76dfc8ea61734efa5be2fc184583db8",
     "web/status.js": "16bc2c6e2f8c5474c2936a752b077d8d88b22dd30ada6cfa1fb055649acb4d9f",
 }
 
 
-RHYTHMIC_NAME = "GTRG ASMO - Rhythmic Editorial.json"
+def workflow_name(repo, *, rhythmic=False):
+    """Label new installations from the canonical component registry."""
+    components = json.loads((Path(repo) / "versions.json").read_text(encoding="utf-8"))["components"]
+    gtrg, asmo = (components[name]["version"] for name in ("gtrg", "asmo"))
+    suffix = " - Rhythmic Editorial" if rhythmic else ""
+    return f"GTRG ASMO - GTRG {gtrg} - ASMO {asmo}{suffix}.json"
+
+
+NEW_NAME = workflow_name(ROOT)
+RHYTHMIC_NAME = workflow_name(ROOT, rhythmic=True)
 
 
 def rhythmic_workflow(source):
@@ -178,7 +186,7 @@ def install(portable, repo=ROOT, *, upgrade=False, nodes_only=False, rhythmic=Fa
     source = repo / "comfy/custom_nodes" / PACKAGE
     dest = comfy / "custom_nodes" / PACKAGE
     workflow = repo / "comfy/workflows" / WORKFLOW
-    target = comfy / "user/default/workflows" / (RHYTHMIC_NAME if rhythmic else NEW_NAME)
+    target = comfy / "user/default/workflows" / workflow_name(repo, rhythmic=rhythmic)
     payload = (json.dumps(rhythmic_workflow(json.loads(workflow.read_text(encoding="utf-8-sig"))),
                           indent=2, ensure_ascii=False) + "\n").encode("utf-8") if rhythmic else (workflow.read_bytes() if not nodes_only else b"")
     if not nodes_only and target.exists() and target.read_bytes() != payload:

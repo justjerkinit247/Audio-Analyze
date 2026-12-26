@@ -44,10 +44,18 @@ def test_install_rhythmic_without_overwriting(tmp_path):
     comfy = tmp_path/"ComfyUI"
     (comfy/"custom_nodes").mkdir(parents=True)
     (comfy/"main.py").touch()
+    import json
+    versions = json.loads((root/"versions.json").read_text(encoding="utf-8"))["components"]
+    prefix = f"GTRG ASMO - GTRG {versions['gtrg']['version']} - ASMO {versions['asmo']['version']}"
+    legacy = comfy/"user/default/workflows/GTRG ASMO - Rhythmic Editorial.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("existing user workflow")
     _, normal = installer.install(tmp_path)
+    assert normal.name == prefix + ".json"
     before = normal.read_bytes()
     _, rhythmic = installer.install(tmp_path, rhythmic=True)
-    assert rhythmic.name == installer.RHYTHMIC_NAME
+    assert rhythmic.name == installer.RHYTHMIC_NAME == prefix + " - Rhythmic Editorial.json"
+    assert legacy.read_text() == "existing user workflow"
     assert normal.read_bytes() == before
     assert installer.install(tmp_path, rhythmic=True)[1] == rhythmic
     rhythmic.write_text("user edit")
