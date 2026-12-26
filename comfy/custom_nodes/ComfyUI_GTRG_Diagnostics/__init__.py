@@ -354,9 +354,144 @@ class GTRGClipDuration:
         return (float(seconds), int(fps))
 
 
+
+class GTRGRhythmicEditor(_Fresh):
+    CATEGORY = "GTRG/Editorial"
+    FUNCTION = "execute"
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("editorial_plan",)
+    OUTPUT_NODE = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "inputs": ("AAO_CONFIG",),
+                "enabled": ("BOOLEAN", {"default": False}),
+                "base_clip_json": ("STRING", {
+                    "default": "",
+                    "multiline": True,
+                }),
+                "overlays_json": ("STRING", {
+                    "default": "[]",
+                    "multiline": True,
+                }),
+                "markers_path": ("STRING", {"default": ""}),
+                "duration": ("FLOAT", {
+                    "default": 10.0,
+                    "min": 0.5,
+                    "max": 120.0,
+                    "step": 0.1,
+                }),
+                "fps": ("INT", {
+                    "default": 24,
+                    "min": 1,
+                    "max": 60,
+                }),
+                "audio_start": ("FLOAT", {
+                    "default": 0.0,
+                    "min": 0.0,
+                    "step": 0.001,
+                }),
+                "overlay_seconds": ("FLOAT", {
+                    "default": 1.0,
+                    "min": 0.1,
+                    "max": 20.0,
+                    "step": 0.1,
+                }),
+                "fade_seconds": ("FLOAT", {
+                    "default": 0.25,
+                    "min": 0.0,
+                    "max": 5.0,
+                    "step": 0.05,
+                }),
+                "accent_frames": ("INT", {
+                    "default": 1,
+                    "min": 1,
+                    "max": 12,
+                }),
+                "sensitivity": ("FLOAT", {
+                    "default": 0.35,
+                    "min": 0.0,
+                    "max": 1.0,
+                    "step": 0.05,
+                }),
+                "black_flashes": ("BOOLEAN", {
+                    "default": False,
+                }),
+            }
+        }
+
+    def execute(
+        self, inputs, enabled, base_clip_json,
+        overlays_json, markers_path, duration, fps,
+        audio_start, overlay_seconds, fade_seconds,
+        accent_frames, sensitivity, black_flashes,
+    ):
+        if not enabled:
+            return _result("", "Rhythmic Editor disabled.")
+
+        import importlib.util
+
+        repo = _repo(inputs)
+        module_path = repo / (
+            "src/audio_analyze/gtrg_rhythmic_editor.py"
+        )
+
+        spec = importlib.util.spec_from_file_location(
+            "gtrg_rhythmic_editor", module_path
+        )
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+
+        base = json.loads(base_clip_json)
+        overlays = json.loads(overlays_json)
+        markers = json.loads(
+            _file(markers_path, "Audio markers").read_text(
+                encoding="utf-8-sig"
+            )
+        )
+
+        plan = engine.build_editorial_plan(
+            base_clip=base,
+            overlays=overlays,
+            markers=markers,
+            duration=duration,
+            fps=fps,
+            audio_start=audio_start,
+            overlay_seconds=overlay_seconds,
+            fade_seconds=fade_seconds,
+            accent_frames=accent_frames,
+            sensitivity=sensitivity,
+            black_flashes=black_flashes,
+            enabled=True,
+        )
+
+        directory = _report_dir(repo)
+        report = directory / "editorial_plan.json"
+
+        report.write_text(
+            json.dumps(plan, indent=2, allow_nan=False),
+            encoding="utf-8",
+        )
+
+        tracks = plan["tracks"]
+
+        message = (
+            f"Editorial plan: {plan['total_frames']} frames"
+            f" | {fps} FPS"
+            f" | {len(tracks['V2'])} overlays"
+            f" | {len(tracks['V3'])} accents"
+            f" | {report}"
+        )
+
+        return _result(str(report), message)
+
+
 NODE_CLASS_MAPPINGS = {cls.__name__: cls for cls in (
-    GTRGDependencyGate, GTRGRunStatus, ASMOBodyMotionObserver, ASMOCumulativeEvaluator, GTRGClipDuration)}
+    GTRGDependencyGate, GTRGRunStatus, ASMOBodyMotionObserver, ASMOCumulativeEvaluator, GTRGClipDuration, GTRGRhythmicEditor)}
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "GTRGRhythmicEditor": "GTRG | Rhythmic Editor",
     "GTRGClipDuration": "GTRG | Clip Duration",
     "GTRGDependencyGate": "GTRG | Dependency Readiness",
     "GTRGRunStatus": "GTRG | Run Status",

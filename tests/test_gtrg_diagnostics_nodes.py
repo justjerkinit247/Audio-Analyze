@@ -72,7 +72,7 @@ class DiagnosticsTests(unittest.TestCase):
         video.write_bytes(b"test")
         (run / "status.json").write_text(json.dumps({"state":"complete_draft","export":{
             "path":str(video), "sha256": hashlib.sha256(b"test").hexdigest()}}))
-        assert n._verified_video(n._snapshot("pilot-01")) == video
+        assert n._verified_video(n._snapshot("pilot-01")) == video.resolve()
         video.write_bytes(b"corrupt")
         with self.assertRaisesRegex(ValueError, "hash"):
             n._verified_video(n._snapshot("pilot-01"))
@@ -115,11 +115,36 @@ class DiagnosticsTests(unittest.TestCase):
             assert "compare" in mock.call_args.args[0]
 
 
+    def test_rhythmic_editor_disabled(self):
+        n, _, _ = self.env
+        node = n.NODE_CLASS_MAPPINGS["GTRGRhythmicEditor"]()
+        result = node.execute(
+            inputs={},
+            enabled=False,
+            base_clip_json="",
+            overlays_json="[]",
+            markers_path="",
+            duration=10.0,
+            fps=24,
+            audio_start=0.0,
+            overlay_seconds=1.0,
+            fade_seconds=0.25,
+            accent_frames=1,
+            sensitivity=0.35,
+            black_flashes=False,
+        )
+        assert result["result"] == ("",)
+
     def test_editor_wiring(self):
         n, _, _ = self.env
         workflow = json.loads(next((ROOT/"comfy/workflows").glob("*Final LTX 2.3 Native Local Version 1.4.json")).read_text())
         nodes = {x["id"]:x for x in workflow["nodes"]}
-        assert set(n.NODE_CLASS_MAPPINGS) | {"AAOInputs","AAOContinuous"} <= set(x["type"] for x in nodes.values())
+        optional = {"GTRGClipDuration", "GTRGRhythmicEditor"}
+        assert optional <= set(n.NODE_CLASS_MAPPINGS)
+        required = set(n.NODE_CLASS_MAPPINGS) - optional
+        assert required | {"AAOInputs", "AAOContinuous"} <= {
+            x["type"] for x in nodes.values()
+        }
         for ident, src, slot, dst, inp, typ in workflow["links"]:
             assert nodes[src]["outputs"][slot]["type"] == typ
             assert typ in nodes[dst]["inputs"][inp]["type"].split(",")
