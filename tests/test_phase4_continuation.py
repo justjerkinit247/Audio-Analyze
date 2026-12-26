@@ -573,7 +573,7 @@ class MediaTests(unittest.TestCase):
                 directory = root/f"scene_{i+1:03}"
                 batch = torch.arange(w["generated"],dtype=torch.float32)[:,None,None,None].expand(-1,32,32,3)/255
                 with self.assertRaises(ValueError):
-                    trim(batch[:-1],w)
+                    trim(batch[:-2],w)
                 frames = trim(batch,w)
                 with self.assertRaises(ValueError):
                     save_scene(directory,frames,fps,"key",w,{"decision":"retry"},{})

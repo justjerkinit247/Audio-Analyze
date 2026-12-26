@@ -83,6 +83,11 @@ def checkpoint_quality(review):
     """A stored checkpoint is not necessarily a machine-accepted result."""
     verdict = review.get("verdict") or {}
     decision = review.get("decision")
+    if decision == "draft" and review.get("continuation_source") == "native_render_only":
+        if (review.get("asmo_mode") != "native" or verdict.get("decision") != "not_reviewed"
+                or review.get("motion_sync_verified") is not False):
+            raise ValueError("Native render checkpoint lacks explicit unreviewed provenance")
+        return "draft"
     if decision == "draft":
         if (review.get("continuation_source") not in
                 ("production_2b_editorial_tolerance", "revision_unavailable", "unattended_editorial") or

@@ -81,10 +81,16 @@ def request_clock(model, duration, count, fps, rate, overlap=1):
 
 
 def trim(images, window):
-    if images.ndim != 4 or len(images) != window["generated"]:
-        raise ValueError("Decoder output differs from planned generation length")
+    """Tolerate one decoder padding frame, never invent missing scene frames."""
+    expected = window["generated"]
     start = window["leading"]
-    return images[start:start+window["count"]]
+    end = start + window["count"]
+    if images.ndim != 4 or abs(len(images) - expected) > 1 or len(images) < end:
+        raise ValueError(
+            f"Decoder output differs from planned generation length: "
+            f"shape={tuple(images.shape)}, expected={expected}, required={end}"
+        )
+    return images[start:end]
 
 
 def conditioning_scene(scene, phase, cues):
