@@ -31,13 +31,15 @@ PREVIOUS_EDITOR_SHA = {
 PREVIOUS_STATUS_SHA = "5b84fa6455076ec8db1f54d4a6f3579099beec3cb27e376d1e2d722cc70418e0"
 
 
+PREVIOUS_RHYTHMIC_EXPORT = {'__init__.py': 'cefe277db2af971ef22643ac9f8d1804034b3b842c6c769566e0845df0acdcd6', 'web/status.js': '5b84fa6455076ec8db1f54d4a6f3579099beec3cb27e376d1e2d722cc70418e0', 'web/rhythmic.js': 'a6dee1cd9b3f9a1a5c8f79f009a06fa3cd8b9fce9c720f7cea17f70f73fd6873'}
+
+
 def _previous(path):
     actual = inventory(path)
-    if actual.keys() != PREVIOUS.keys():
-        return False
     normalized = {name: hashlib.sha256((path/name).read_bytes().replace(b"\r\n",b"\n")).hexdigest()
                   for name in actual}
-    return normalized == PREVIOUS or (
+    return normalized == PREVIOUS_RHYTHMIC_EXPORT or normalized == PREVIOUS or (
+        normalized.keys() == PREVIOUS.keys() and
         normalized["__init__.py"] in PREVIOUS_EDITOR_SHA
         and normalized["web/status.js"] == PREVIOUS_STATUS_SHA)
 

@@ -30,12 +30,8 @@ app.registerExtension({
             link.removeAttribute("href");
             link.style.display = "none";
         };
-        const previous = node.onExecuted;
-        node.onExecuted = function(output) {
-            previous?.call(this, output);
-            clear();
-            status.textContent = (output.text || []).join("\n");
-            const media = output.gtrg_editorial_video?.[0];
+        let timer, generation = 0;
+        const show = media => {
             if (!media || media.type !== "output" || media.filename !== "edited.mp4"
                 || !/^GTRG_Rhythmic\/[a-f0-9]{32}$/.test(media.subfolder)) return;
             const url = api.apiURL("/view?" + new URLSearchParams(media));
@@ -44,8 +40,38 @@ app.registerExtension({
             link.href = url;
             link.style.display = "block";
         };
+        const previous = node.onExecuted;
+        node.onExecuted = function(output) {
+            previous?.call(this, output);
+            clearTimeout(timer);
+            const current = ++generation;
+            clear();
+            status.textContent = (output.text || []).join("\n");
+            show(output.gtrg_editorial_video?.[0]);
+            const job = output.gtrg_editorial_job?.[0];
+            if (!job || !/^[a-f0-9]{32}$/.test(job)) return;
+            const deadline = Date.now() + 4 * 60 * 60 * 1000 + 60000;
+            const poll = async () => {
+                if (current !== generation || !node.graph || Date.now() > deadline) return;
+                try {
+                    const response = await api.fetchApi("/gtrg/diagnostics/editorial?job=" + encodeURIComponent(job));
+                    if (!response.ok) throw new Error("Status unavailable");
+                    const result = await response.json();
+                    if (current !== generation || !node.graph) return;
+                    status.textContent = result.text;
+                    if (result.state === "complete") show(result.video);
+                    if (["complete","failed","stopped","timed_out"].includes(result.state)) return;
+                } catch {
+                    status.textContent = "Editorial status temporarily unavailable.";
+                }
+                if (current === generation && node.graph) timer = setTimeout(poll, 3000);
+            };
+            timer = setTimeout(poll, 1000);
+        };
         const removed = node.onRemoved;
         node.onRemoved = function() {
+            generation++;
+            clearTimeout(timer);
             clear();
             return removed?.apply(this, arguments);
         };
