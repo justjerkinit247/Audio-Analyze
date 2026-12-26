@@ -160,3 +160,111 @@ def build_editorial_plan(
                 })
 
     return plan
+
+def build_checkpoint_editorial_plan(run_directory, *, repository=None, **options):
+    """Plan a completed Phase 4 run from receipts only; never decode footage."""
+    import json
+    import math
+    from pathlib import Path
+
+    root = Path(run_directory).resolve()
+    repo = Path(repository).resolve() if repository else root
+
+    def read(path):
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(value, dict):
+            raise ValueError(f"Expected JSON object: {path}")
+        return value
+
+    def file_path(value):
+        path = Path(value)
+        path = (path if path.is_absolute() else repo / path).resolve()
+        if not path.is_file():
+            raise ValueError(f"Missing recorded file: {path}")
+        return path
+
+    manifest = read(root / "manifest.json")
+    config = manifest["config"]
+    status = read(root / "status.json")
+    if status.get("state") not in {"complete", "complete_draft"}:
+        raise ValueError("Only completed GTRG runs can be edited")
+    export = status["export"]
+    fps = config["fps"]
+    windows = config["windows"]
+    if not windows or status.get("completed_scenes") != len(windows):
+        raise ValueError("Incomplete checkpoint sequence")
+    total = windows[-1]["end"]
+    base = file_path(export["path"])
+    if (base.parent != root or base.name not in {"continuous.mp4", "continuous-draft.mp4"}
+            or export["frames"] != total or export["fps"] != fps):
+        raise ValueError("Export differs from master timeline")
+    audio = file_path(config["inputs"]["audio"])
+    markers = {"audio_path": str(audio), "tap_accent_candidates": [], "beat_grid": []}
+    overlays = []
+    provenance = []
+    cursor = 0
+
+    for index, window in enumerate(windows, 1):
+        count = window["count"]
+        if (window["index"] != index or window["start"] != cursor
+                or count <= 0 or window["end"] != cursor + count):
+            raise ValueError("Invalid checkpoint timeline")
+        directory = root / f"scene_{index:03}"
+        row = read(directory / "accepted.json")
+        if row["key"] != manifest["key"] or row["window"] != window:
+            raise ValueError("Checkpoint belongs to another run")
+        clip = file_path(directory / "scene.mkv")
+        if clip.parent != directory or not row.get("hashes", {}).get("scene.mkv"):
+            raise ValueError("Missing checkpoint provenance")
+        overlays.append({"path": str(clip), "frames": count})
+        source = read(file_path(row["source_plan"]))
+        results = source.get("results", [])
+        # Phase 4 plans exactly one scene per worker, on the absolute master clock.
+        if len(results) != 1:
+            raise ValueError("Expected one scene in checkpoint source plan")
+        item = results[0]
+        start, end = window["start"] / fps, window["end"] / fps
+        scene = item["scene"]
+        if (abs(float(scene["start"]) - start) > 0.001
+                or abs(float(scene["end"]) - end) > 0.001):
+            raise ValueError("Source plan differs from checkpoint timeline")
+
+        def append_cues(rows, key, destination):
+            for cue in rows:
+                t, score = float(cue["time"]), float(cue[key])
+                if not math.isfinite(t) or not math.isfinite(score) or score < 0:
+                    raise ValueError("Invalid recorded cue")
+                if start <= t < end:
+                    markers[destination].append({"time": t, key: score})
+
+        raw = source.get("editorial_audio_markers")
+        if raw is not None:
+            if file_path(raw["audio_path"]) != audio:
+                raise ValueError("Audio marker source differs from master soundtrack")
+            append_cues(raw.get("tap_accent_candidates", []), "tap_score", "tap_accent_candidates")
+            append_cues(raw.get("beat_grid", []), "percussive_strength", "beat_grid")
+            marker_source = "preserved_audio_markers"
+        else:
+            tap = item.get("tap_sync")
+            if not isinstance(tap, dict) or "primary_sync_targets_relative_seconds" not in tap:
+                raise ValueError("Checkpoint has no recorded editorial cues; provide manual markers")
+            # Legacy plans store selected relative targets, not raw onset scores.
+            targets = tap["primary_sync_targets_relative_seconds"]
+            rows = [{"time": start + float(t), "tap_score": 1.0} for t in targets]
+            append_cues(rows, "tap_score", "tap_accent_candidates")
+            marker_source = "legacy_selected_targets_unweighted"
+        provenance.append({"scene": index, "marker_source": marker_source,
+                           "quality_status": row.get("quality_status", "unknown"),
+                           "source_plan": row["source_plan"]})
+        cursor = window["end"]
+
+    plan = build_editorial_plan(
+        {"path": str(base), "frames": total}, overlays, markers,
+        duration=Fraction(total, fps), fps=fps, audio_start=0.0, **options,
+    )
+    plan["checkpoint_provenance"] = provenance
+    plan["run_directory"] = str(root)
+    plan["source_quality_status"] = status.get("quality_status", export.get("quality_status", "unknown"))
+    plan["media_decoded"] = False
+    return plan
+

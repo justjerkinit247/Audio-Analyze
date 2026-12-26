@@ -419,14 +419,15 @@ class GTRGRhythmicEditor(_Fresh):
                 "black_flashes": ("BOOLEAN", {
                     "default": False,
                 }),
-            }
+            },
+            "optional": {"run": ("GTRG_RUN",)},
         }
 
     def execute(
         self, inputs, enabled, base_clip_json,
         overlays_json, markers_path, duration, fps,
         audio_start, overlay_seconds, fade_seconds,
-        accent_frames, sensitivity, black_flashes,
+        accent_frames, sensitivity, black_flashes, run=None,
     ):
         if not enabled:
             return _result("", "Rhythmic Editor disabled.")
@@ -444,28 +445,26 @@ class GTRGRhythmicEditor(_Fresh):
         engine = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(engine)
 
-        base = json.loads(base_clip_json)
-        overlays = json.loads(overlays_json)
-        markers = json.loads(
-            _file(markers_path, "Audio markers").read_text(
-                encoding="utf-8-sig"
-            )
-        )
-
-        plan = engine.build_editorial_plan(
-            base_clip=base,
-            overlays=overlays,
-            markers=markers,
-            duration=duration,
-            fps=fps,
-            audio_start=audio_start,
-            overlay_seconds=overlay_seconds,
-            fade_seconds=fade_seconds,
-            accent_frames=accent_frames,
-            sensitivity=sensitivity,
-            black_flashes=black_flashes,
-            enabled=True,
-        )
+        options = dict(overlay_seconds=overlay_seconds, fade_seconds=fade_seconds,
+                       accent_frames=accent_frames, sensitivity=sensitivity,
+                       black_flashes=black_flashes)
+        if run is not None:
+            if base_clip_json.strip() or overlays_json.strip() not in ("", "[]") or markers_path.strip():
+                raise ValueError("Select a linked run or manual metadata, not both")
+            latest = _snapshot(run["name"])
+            if _verified_video(latest) is None:
+                raise ValueError("Select a completed GTRG run")
+            plan = engine.build_checkpoint_editorial_plan(
+                Path(latest["path"]).parent, repository=repo, **options)
+        else:
+            base = json.loads(base_clip_json)
+            overlays = json.loads(overlays_json)
+            markers = json.loads(
+                _file(markers_path, "Audio markers").read_text(encoding="utf-8-sig"))
+            plan = engine.build_editorial_plan(
+                base_clip=base, overlays=overlays, markers=markers,
+                duration=duration, fps=fps, audio_start=audio_start, **options)
+        fps = plan["fps"]
 
         directory = _report_dir(repo)
         report = directory / "editorial_plan.json"
