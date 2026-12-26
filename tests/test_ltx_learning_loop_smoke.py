@@ -53,7 +53,10 @@ def test_learning_loop_smoke(tmp_path):
 
     plan = {"results": [{"clip_index": 1, "prompt_text": "original prompt"}]}
     patched = apply_feedback_to_plan(plan, packet, policy)
-    assert "ASMO feedback update" in patched["results"][0]["prompt_text"]
+    assert patched["results"][0]["prompt_text"] == "original prompt"
+    assert patched["asmo_feedback_applied"] is False
+    assert patched["asmo_feedback_reviewed"] is True
+    assert patched["results"][0]["asmo_feedback_candidate_adjustments"]
 
     s = status(state)
     assert s["active_scene_returns"] == 1

@@ -4,6 +4,7 @@ from pathlib import Path
 import argparse
 import json
 import re
+import math
 
 
 MOTION_WORDS = {
@@ -44,15 +45,16 @@ def count_terms(text: str, terms: set[str]) -> int:
 
 
 def normalize_score(value, default=None):
-    if value is None:
+    """Normalize explicit 0–1 or 0–10 scores; invalid evidence stays missing."""
+    if value is None or isinstance(value, bool):
         return default
     try:
         v = float(value)
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return default
-    if v > 1:
-        v = v / 10.0
-    return max(0.0, min(1.0, v))
+    if not math.isfinite(v) or not 0 <= v <= 10:
+        return default
+    return v / 10.0 if v > 1 else v
 
 
 def extract_scene_features(result: dict, human_score: dict | None = None) -> dict:
@@ -149,3 +151,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

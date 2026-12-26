@@ -1,0 +1,61 @@
+# GTRG changelog
+
+Gospel Twerk Reel Generator — independently versioned application and production integration.
+See [version policy](docs/versioning.md) and [current versions](versions.json).
+
+## 0.14.0-alpha.7 — 2026-12-20
+
+- Draft restoration of the original 36-node motion-gate production canvas, with four diagnostics and preserved live telemetry; automatic naming and one attempt. Exact recovered-source capture normalization proposed and tested offline, not installed or added to recognized adapter fingerprints. Full-canvas live validation remains required.
+- Existing Body Motion Observer can schedule a single CPU post-processing observation on a linked GTRG run, wait for terminal rendering status, and display its progress without requeuing the renderer. Explicit model/interpreter required; no automatic retry, no adapter change. Exact prior diagnostic package can be upgraded with a backup and without altering any workflow.
+
+## 0.14.0-alpha.6 — 2026-12-20
+
+- Add visible dependency readiness, live run status and opt-in CPU body motion / cumulative evidence nodes to the existing native editor graph. Retain renderer and API graph, default model/settings, and ASMO version. Install as a separate package without overwriting workstation workflows. Workstation registration and live rendering remain to be verified.
+
+## 0.14.0-alpha.5 — 2026-12-20
+
+- Restore the existing Ollama startup/readiness helper omitted from the newer local night/pilot path. Preparation may start a saved local model service but does not pull or restart; guarded submission requires availability both before and after GPU check without mutating the service. Current default Gemma 3 4B unchanged; no new model selector or inference validation claimed.
+
+## 0.14.0-alpha.4 — 2026-12-20
+
+- Optional two-second, single-scene LTX 2.3 runtime pilot through the existing guarded preparation and submission path. The twelve-second default stays unchanged. CPU regression checks remain mandatory; real model stability and continuation are separate. ASMO unchanged.
+
+## 0.14.0-alpha.3 — 2026-12-20
+
+- Mandatory isolated Windows NVIDIA runtime preflight for the local night preparation and guarded submission, including architecture compatibility, resource diagnostics and tiny synchronized CUDA arithmetic.
+- Guarded submission validates prepared input and adapter fingerprints, runtime identity and idle queue, and records a write-once attempt marker before POST. No automatic retry.
+- Native GPU crash handling is unit-tested with simulated subprocess failures; actual workstation GPU compatibility and manual ComfyUI workflow enforcement remain unverified. ASMO unchanged.
+
+## 0.14.0-alpha.2 — 2026-12-20
+
+- New cloud canary and local CPU preflight preparations record both declared component versions, actual Git checkout identity/dirty status if available, requested model, preparation parameters and artifact/source hashes in a separate write-once sidecar.
+- No changes to existing run or checkpoint manifests, adapter, or the renderer. Actual execution provenance and full GPU validation remain separate. ASMO's runtime version is unchanged; research requirements were documented separately.
+
+## 0.14.0-alpha.1 — 2026-12-20
+
+First formal independently tracked development baseline, not a public release.
+The number 0.14 adopts the owner's proposed pre-1.0 convention; prior
+workflow names such as 1.4 were not formal product releases.
+
+### Included at baseline
+
+- Source audio/image selection, generation planning, ComfyUI orchestration,
+  local LTX 2.3 and cloud LTX 2.5 canary transport.
+- Native Phase 4 scene continuation, unique run names, checkpointing and
+  final assembly; recovered workstation compatibility and offline preflight.
+- Three-scene CPU clock, anchor, integrity and synthetic media export
+  contracts; the full unattended GPU run and its visual quality are unproven
+  by those contracts.
+- Cloud baseline/candidate generation and post-generation feedback with
+  persistent learning disabled.
+
+### Evidence and limits
+
+- Phase 4 merge: [347b637](https://github.com/justjerkinit247/Audio-Analyze/commit/347b637fb3aa72f6256ccc13db7f6fa5596fc8ce).
+- Cloud canary and preflight: [9822863](https://github.com/justjerkinit247/Audio-Analyze/commit/9822863bfed2f5a3c0fcb4625d6f29e96634a1b0).
+- Workstation recovery: [a3a124f](https://github.com/justjerkinit247/Audio-Analyze/commit/a3a124fd43aae73e8601490af21bd83fb0c90f6e).
+- Offline initialization: [18d8667](https://github.com/justjerkinit247/Audio-Analyze/commit/18d8667639df9fb437741e71a0fe92e45e66a19a).
+
+Next milestones: integrated workflow monitoring and previews, full adapter
+reconciliation, repeatable real multi-scene output, and validated LTX 2.5
+local continuation. These are not claimed as completed.

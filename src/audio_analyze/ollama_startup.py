@@ -102,7 +102,9 @@ foreach ($processId in $processIds) {
         raise RuntimeError("Could not restart the local Ollama listener: " + result.stderr.strip())
 
 
-def ensure_ollama(url: str, model: str) -> None:
+def ensure_ollama(url: str, model: str, *, allow_download: bool = True,
+                  allow_restart: bool = True, allow_start: bool = True) -> None:
+    """Reuse the legacy startup contract; guarded callers opt out of mutations."""
     endpoint = urllib.parse.urlsplit(url)
     local = (endpoint.scheme == "http" and endpoint.hostname in
              {"127.0.0.1", "localhost", "::1"} and endpoint.path in ("", "/"))
@@ -119,12 +121,16 @@ def ensure_ollama(url: str, model: str) -> None:
 
     on_disk = has_manifest(directory, model)
     if tags is not None and on_disk:
-        if not WINDOWS:
+        if not allow_restart or not WINDOWS:
             raise RuntimeError(f"Model {model} exists in {directory}, but the server cannot see it. Restart Ollama with OLLAMA_MODELS set to that folder. No download attempted.")
         print(f"Found {model} in {directory}. Restarting local Ollama to refresh its model path...")
         _restart_windows_listener(endpoint.port or 80)
         tags = None
     if tags is None:
+        if not allow_start:
+            raise RuntimeError("Ollama is not reachable; no submission attempted. Start Ollama and prepare again.")
+        if not allow_download and not on_disk:
+            raise RuntimeError(f"Ollama is not reachable and {model} was not found in {directory}. No download attempted. Launch the installed Ollama app and verify its model directory.")
         _start(env)
         for _ in range(25):
             time.sleep(1)
@@ -139,6 +145,8 @@ def ensure_ollama(url: str, model: str) -> None:
     if on_disk:
         raise RuntimeError(f"Model files exist in {directory}, but Ollama still does not list {model}. No download attempted; check the manifest and Ollama server log.")
 
+    if not allow_download:
+        raise RuntimeError(f"Required Ollama model {model} is not listed. No download attempted.")
     print(f"Model {model} is absent from the server and {directory}. Downloading...")
     completed = subprocess.run(["ollama", "pull", model], env=env, check=False)
     if completed.returncode != 0 or not _contains(_read_tags(url), model):

@@ -4,6 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 
 def operator_graph(api, overrides=None):
@@ -18,6 +19,13 @@ def operator_graph(api, overrides=None):
     return parent
 
 
+def ensure_offline_routes(prompt_server_class, route_factory):
+    """Support import-time route registration without starting a real server."""
+    if getattr(prompt_server_class, "instance", None) is None:
+        prompt_server_class.instance = SimpleNamespace(routes=route_factory())
+    return prompt_server_class.instance
+
+
 async def check(comfy_path, packages, api, overrides=None):
     parent = operator_graph(api, overrides)
     sys.path.insert(0,str(comfy_path))
@@ -27,6 +35,12 @@ async def check(comfy_path, packages, api, overrides=None):
     import nodes
     import execution
     from comfy_execution.graph import DynamicPrompt
+    from server import PromptServer
+    from aiohttp import web
+    # ComfyUI normally creates PromptServer before importing custom nodes.
+    # This offline check needs only a route table; never bind ports, launch a
+    # queue worker, or construct a second server/asset database.
+    ensure_offline_routes(PromptServer, web.RouteTableDef)
     for name in ("nodes_custom_sampler","nodes_lt","nodes_lt_audio","nodes_video"):
         assert await nodes.load_custom_node(str(comfy_path/"comfy_extras"/(name+".py")))
     for name in ("ComfyUI_AudioAnalyze_Orchestration","ComfyUI_AudioAnalyze_RenderBridge"):
@@ -45,7 +59,7 @@ async def check(comfy_path, packages, api, overrides=None):
         if not package.is_dir() or not await nodes.load_custom_node(str(package)):
             raise RuntimeError("Guided check requires installed ComfyUI-LTXVideo")
     recipe = graph_module.graph({"fps":operator[0]["fps"],"attempts":operator[0]["attempts"],
-                                 "motion_profile":profile},Path("fixture"),2)
+                                 "motion_profile":profile},Path("fixture"),1 if operator[0]["scenes"] == 1 else 2)
     for title,g in (("operator",parent),("scene",recipe)):
         valid, reason, outputs, errors = await execution.validate_prompt("offline",g,None)
         if not valid or errors:
@@ -66,13 +80,17 @@ async def check(comfy_path, packages, api, overrides=None):
     from comfy_extras.nodes_audio import load
     from unittest.mock import patch
     sound, rate = load(config["audio"])
-    windows = graph_module.request_clock(graph_module.LTX,4,2,24,rate)
+    settings = operator[0]
+    fps = settings["fps"]
+    windows = graph_module.request_clock(settings["model"],settings["duration"],settings["scenes"],fps,rate)
+    if sound.shape[-1] < windows[-1]["audio_end"]:
+        raise ValueError("Source audio is shorter than the requested multi-scene run")
     finish = registered["AAOFinishScene"]()
     finish_module = sys.modules[type(finish).__module__]
     for w in windows:
-        meta = dict(fps=24,rate=rate,window=w)
+        meta = dict(fps=fps,rate=rate,window=w)
         scene = dict(phase4=meta,source_audio_path=config["audio"])
-        context = dict(plan=dict(phase4=meta),clip_index=1,fps=24)
+        context = dict(plan=dict(phase4=meta),clip_index=1,fps=fps)
         batch = torch.arange(w["generated"])[:,None,None,None].expand(-1,2,2,3)
         with patch.object(finish_module,"checked_scene",return_value=scene):
             frames,audio,_,_ = finish.execute(batch,context)
@@ -81,7 +99,7 @@ async def check(comfy_path, packages, api, overrides=None):
         assert torch.equal(frames,again) and len(frames)==w["count"]
         assert frames[-1,0,0,0].item()==w["leading"]+w["count"]-1
         assert torch.equal(audio["waveform"][0],sound[:,w["audio_start"]:w["audio_end"]])
-    print("Both native FinishScene passes preserve all 96 requested frames and match original decoded audio sample-for-sample")
+    print(f"Both native FinishScene passes preserve all {windows[-1]['end']} requested frames over {len(windows)} scenes and match original decoded audio sample-for-sample")
 
 
 if __name__ == "__main__":
@@ -96,3 +114,4 @@ if __name__ == "__main__":
                  ("audio_path","seed_paths","repo_path","python_path","lyrics_path")}
     asyncio.run(check(args.comfy_path.resolve(),args.packages_path.resolve(),
                       args.api_path.resolve(),overrides))
+

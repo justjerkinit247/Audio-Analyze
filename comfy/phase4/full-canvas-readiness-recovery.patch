@@ -1,0 +1,28 @@
+--- a/phase4/continuation.py
++++ b/phase4/continuation.py
+@@ -647,6 +647,25 @@
+ 
+ def capture_canvas(prompt, controller, model):
+     """Capture the connected production graph, preserving IDs for Comfy execution highlights."""
++    # The readiness node belongs to the OUTER operator prompt, not a child scene.
++    # Keep it connected and executed by ComfyUI on the original prompt. Only the
++    # captured child copy is rewired to the identical source AAO_CONFIG.
++    link = prompt[controller]["inputs"].get("inputs")
++    if isinstance(link, list) and len(link) == 2:
++        gate = prompt.get(link[0], {})
++        if gate.get("class_type") == "GTRGDependencyGate":
++            gate_inputs = gate.get("inputs", {})
++            source = gate_inputs.get("inputs")
++            if (link[1] != 0 or set(gate_inputs) != {"inputs"}
++                    or not isinstance(source, list) or len(source) != 2 or source[1] != 0
++                    or prompt.get(source[0], {}).get("class_type") != "AAOInputs"):
++                raise ValueError("Readiness gate must directly pass one AAOInputs config")
++            windows = [n for n in prompt.values() if n.get("class_type") == "AAOSceneWindow"]
++            if len(windows) != 1 or windows[0]["inputs"].get("inputs") != source:
++                raise ValueError("Readiness gate and scene window must use the same source config")
++            prompt = dict(prompt)
++            prompt[controller] = copy.deepcopy(prompt[controller])
++            prompt[controller]["inputs"]["inputs"] = copy.deepcopy(source)
+     allowed = {n["class_type"] for n in load(HERE/"native_recipe.json").values()}
+     allowed.update({"AAOInputs","AAOSceneWindow","AAOWindowPlan","AAOValidatePlan",
+                     "AAOSceneRenderInputs","AAOASMOMotionLoop","AAOFinishScene",

@@ -52,6 +52,7 @@ jobs:
             tests/test_local_ai_vision.py \
             tests/test_gemma_bounded_visual_contract.py \
             tests/test_gemma_prompt_retention.py \
+            tests/test_ltx_gemma_visual_heading.py \
             tests/test_ltx_live_run.py \
             > pytest-gemma.log 2>&1
           status=$?

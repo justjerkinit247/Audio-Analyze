@@ -54,12 +54,13 @@ def policy_path(state_root: Path) -> Path:
     return Path(state_root) / "policy" / "asmo_policy.json"
 
 
-def load_policy(state_root: Path) -> dict:
+def load_policy(state_root: Path, *, persist_defaults: bool = True) -> dict:
     path = policy_path(state_root)
     existing = read_json(path, default=None)
     if existing:
         return existing
-    write_json(path, DEFAULT_POLICY)
+    if persist_defaults:
+        write_json(path, DEFAULT_POLICY)
     return json.loads(json.dumps(DEFAULT_POLICY))
 
 

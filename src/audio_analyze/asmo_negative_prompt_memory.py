@@ -9,6 +9,7 @@ from typing import Iterable, Any
 
 
 NEGATIVE_MARKER = "[NEGATIVE_PROMPT]"
+NEGATIVE_SELECTION_POLICY = "configured_baseline_and_subject_only_v1"
 
 DEFAULT_ISSUE_NEGATIVE_TERMS: dict[str, list[str]] = {
     "generation_failed": [
@@ -150,14 +151,15 @@ def default_memory() -> dict:
     }
 
 
-def load_negative_prompt_memory(state_root: Path) -> dict:
-    path = memory_path(state_root)
+def load_negative_prompt_memory(state_root: Path, *, persist_defaults: bool = True) -> dict:
+    path = Path(state_root) / "memory" / "asmo_negative_prompt_memory.json"
     existing = read_json(path, default=None)
     if existing:
         return existing
     memory = default_memory()
-    write_json(path, memory)
-    ledger_path(state_root).touch(exist_ok=True)
+    if persist_defaults:
+        write_json(path, memory)
+        ledger_path(state_root).touch(exist_ok=True)
     return memory
 
 
@@ -203,13 +205,33 @@ def extract_feedback_terms(feedback_packet: dict, memory: dict | None = None) ->
     }
 
 
-def update_negative_prompt_memory_from_feedback(state_root: Path, feedback_packet: dict | None = None) -> dict:
+def update_negative_prompt_memory_from_feedback(
+    state_root: Path, feedback_packet: dict | None = None, *, source_event_id: str | None = None
+) -> dict:
+    """Record candidate terms; a failure link does not establish intervention efficacy."""
+    if source_event_id is not None:
+        if not isinstance(source_event_id, str) or not source_event_id:
+            raise ValueError("source_event_id must be a nonempty string")
+        scenes = (feedback_packet or {}).get("scene_feedback")
+        if not isinstance(scenes, list) or len(scenes) != 1 or not isinstance(scenes[0], dict):
+            raise ValueError("Generation-linked feedback must describe exactly one scene")
     state_root = Path(state_root)
     memory = load_negative_prompt_memory(state_root)
     if feedback_packet is None:
         feedback_packet = read_json(state_root / "active" / "feedback" / "feedback_packet.json", default={}) or {}
 
     extracted = extract_feedback_terms(feedback_packet, memory=memory)
+    candidate = None
+    if source_event_id is not None and extracted["scene_terms"]:
+        row = extracted["scene_terms"][0]
+        candidate = {
+            "source_event_id": source_event_id,
+            "status": "candidate_not_efficacy_tested",
+            "scene_id": row["scene_id"],
+            "issues": row["issues"],
+            "terms": row["terms"],
+        }
+        extracted["generation_candidate"] = candidate
     now = datetime.now(timezone.utc).isoformat()
     memory["updated_at_utc"] = now
     memory["last_session_id"] = extracted.get("session_id")
@@ -235,6 +257,8 @@ def update_negative_prompt_memory_from_feedback(state_root: Path, feedback_packe
                 "issues": row.get("issues", []),
                 "terms": row.get("terms", []),
                 "scores": row.get("scores", {}),
+                **({"source_event_id": source_event_id,
+                    "candidate_status": "candidate_not_efficacy_tested"} if candidate else {}),
             },
         )
 
@@ -247,24 +271,27 @@ def update_negative_prompt_memory_from_feedback(state_root: Path, feedback_packe
         "global_term_count": len(memory.get("term_counts", {})),
         "scene_count": len(extracted.get("scene_terms", [])),
         "global_terms": extracted.get("global_terms", []),
+        "generation_candidate": candidate,
     }
 
 
 def ranked_memory_terms(memory: dict, limit: int = 12) -> list[str]:
+    """Diagnostic candidate-frequency ranking; not an efficacy or selection score."""
     counts = memory.get("term_counts", {}) or {}
     ranked = sorted(counts.items(), key=lambda kv: (-int(kv[1]), kv[0]))
     return [term for term, _ in ranked[:limit]]
 
 
 def terms_for_next_run(state_root: Path, scene_id: int | str | None = None, scene_hint: str = "", limit: int = 24) -> list[str]:
-    memory = load_negative_prompt_memory(state_root)
+    memory = load_negative_prompt_memory(state_root, persist_defaults=False)
+    # A recorded rejection, even one with durable event provenance, only
+    # proposes a candidate. No paired efficacy validation exists yet.
+    # Keep the configured baseline and subject rules; never consume historical
+    # scene_terms or frequency counts automatically.
     terms: list[str] = []
     terms.extend(memory.get("baseline_terms", []))
-    if scene_id is not None:
-        terms.extend((memory.get("scene_terms", {}) or {}).get(str(scene_id), []))
     terms.extend(subject_terms_from_hint(scene_hint))
-    terms.extend(ranked_memory_terms(memory, limit=12))
-    return unique_terms(terms)[:limit]
+    return unique_terms(terms)[:max(0, limit)]
 
 
 def merge_negative_prompt(existing: str, learned_terms: Iterable[str]) -> str:
@@ -289,7 +316,26 @@ def scene_hint_for_item(item: dict) -> str:
     )
 
 
+def validate_negative_plan_input(plan: dict) -> None:
+    """Do not silently carry forward pre-gate injected terms as explicit input."""
+    for item in plan.get("results", []) or []:
+        previous = item.get("asmo_negative_prompt_memory")
+        previously_augmented = (previous is not None
+                                or plan.get("asmo_negative_prompt_memory_applied") is True
+                                or "ASMO learned negative prompt memory:" in str(item.get("prompt_text", "")))
+        if previously_augmented and (not isinstance(previous, dict)
+                                    or previous.get("selection_policy") != NEGATIVE_SELECTION_POLICY):
+            raise ValueError("Plan contains pre-gate ASMO negative-prompt memory. "
+                             "Rebuild from the original unaugmented plan; historical memory is preserved.")
+
+
+def explicit_negative_section(text: str) -> str:
+    text = str(text or "")
+    return text.split(NEGATIVE_MARKER, 1)[1].strip() if NEGATIVE_MARKER in text else ""
+
+
 def apply_negative_memory_to_plan_data(plan: dict, state_root: Path, limit: int = 24) -> dict:
+    validate_negative_plan_input(plan)
     patched = json.loads(json.dumps(plan))
     records = []
     for item in patched.get("results", []) or []:
@@ -298,13 +344,20 @@ def apply_negative_memory_to_plan_data(plan: dict, state_root: Path, limit: int 
         learned_terms = terms_for_next_run(state_root, scene_id=scene_id, scene_hint=scene_hint, limit=limit)
         expansion = item.get("filename_hint_expansion") if isinstance(item.get("filename_hint_expansion"), dict) else None
 
-        old_negative = ""
+        # Preserve explicitly authored negatives in either representation.
+        # On reapplying the gated plan, retain its saved explicit baseline.
+        previous = item.get("asmo_negative_prompt_memory") or {}
+        old_negative = merge_negative_prompt(
+            expansion.get("negative_prompt", "") if expansion else "",
+            explicit_negative_section(item.get("prompt_text", "")).split(","))
         if expansion:
-            old_negative = expansion.get("negative_prompt", "")
+            old_negative = merge_negative_prompt(old_negative,
+                explicit_negative_section(expansion.get("combined_ltx_text", "")).split(","))
+        before_memory = previous.get("explicit_negative_before_memory", old_negative)
         new_negative = merge_negative_prompt(old_negative, learned_terms)
 
         if expansion:
-            expansion["negative_prompt_before_asmo_memory"] = old_negative
+            expansion["negative_prompt_before_asmo_memory"] = before_memory
             expansion["negative_prompt"] = new_negative
             if expansion.get("combined_ltx_text") and NEGATIVE_MARKER in expansion["combined_ltx_text"]:
                 expansion["combined_ltx_text"] = replace_negative_section(expansion["combined_ltx_text"], new_negative)
@@ -312,11 +365,14 @@ def apply_negative_memory_to_plan_data(plan: dict, state_root: Path, limit: int 
         if item.get("prompt_text") and NEGATIVE_MARKER in str(item.get("prompt_text")):
             item["prompt_text"] = replace_negative_section(str(item.get("prompt_text")), new_negative)
         elif learned_terms:
-            directive = "ASMO learned negative prompt memory: " + ", ".join(learned_terms)
-            item["prompt_text"] = (str(item.get("prompt_text") or "").rstrip() + " " + directive).strip()
+            item["prompt_text"] = (str(item.get("prompt_text") or "").rstrip()
+                                   + "\n\n" + NEGATIVE_MARKER + "\n" + new_negative + "\n")
 
         item["asmo_negative_prompt_memory"] = {
             "status": "applied",
+            "selection_policy": NEGATIVE_SELECTION_POLICY,
+            "candidate_learning_status": "withheld_until_efficacy_validated",
+            "explicit_negative_before_memory": before_memory,
             "scene_id": scene_id,
             "terms": learned_terms,
             "negative_prompt": new_negative,
@@ -324,6 +380,7 @@ def apply_negative_memory_to_plan_data(plan: dict, state_root: Path, limit: int 
         records.append({"scene_id": scene_id, "term_count": len(learned_terms), "terms": learned_terms})
 
     patched["asmo_negative_prompt_memory_applied"] = True
+    patched["asmo_negative_prompt_selection_policy"] = NEGATIVE_SELECTION_POLICY
     patched["asmo_negative_prompt_memory_records"] = records
     return patched
 

@@ -76,6 +76,10 @@ def test_integrated_intelligence_loop_smoke(tmp_path):
     assert summary["status"] == "complete"
     assert out.exists()
     patched = json.loads(out.read_text(encoding="utf-8"))
-    assert patched["asmo_memory_bank_applied"] is True
-    assert "ASMO Memory Bank update" in patched["results"][0]["prompt_text"]
+    assert patched["asmo_memory_bank_applied"] is False
+    assert patched["asmo_memory_bank_reviewed"] is True
+    assert patched["strategy_scores_applied"] == []
+    assert patched["strategy_score_candidates"]
+    assert patched["results"][0]["prompt_text"].startswith("original prompt")
+    assert "ASMO Memory Bank update" not in patched["results"][0]["prompt_text"]
     assert (state / "active" / "feedback" / "intelligence_loop_summary.json").exists()
