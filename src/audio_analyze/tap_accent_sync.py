@@ -413,6 +413,21 @@ def apply_tap_sync_to_plan_data(
         "requested_profile": choreography_profile,
         "profile_counts": profile_counts,
     }
+    # Preserve original audio markers for downstream editorial use.
+    # Do not perform a second audio analysis.
+    patched["editorial_audio_markers"] = {
+        "schema_version": 1,
+        "audio_path": str(audio_path),
+        "duration_seconds": markers.get("duration_seconds"),
+        "tempo_bpm": markers.get("tempo_bpm"),
+        "tap_accent_candidates": deepcopy(
+            markers.get("tap_accent_candidates", [])
+        ),
+        "beat_grid": deepcopy(
+            markers.get("beat_grid", [])
+        ),
+    }
+
     patched["tap_sync"] = {
         "status": "applied",
         "policy": "tap_not_boom",
