@@ -3,6 +3,11 @@
 Gospel Twerk Reel Generator - independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.16.0-alpha.2 — 2026-12-27
+
+- Add guarded workstation installer for the exact audited recovered adapter pair. Integrate 2B dropdown routing without replacing the recovered LTX 2.5 guided path, existing workflow files, package dependencies or other adapter modules. The default invocation is read-only; explicit --apply requires the idle server to be closed, saves the original pair and a receipt, refuses unknown sources, and recognizes an identical repeated installation.
+- Evidence: read-only installation preparation against the actual workstation source succeeded; 7 CPU tests passed, including a temporary-directory backup, apply, repeated install, server guard, unknown-source refusal and four-model dropdown contract. No live workstation files were changed, no generation was queued, and runtime rendering remains unverified. ASMO unchanged.
+
 ## 0.16.0-alpha.1 — 2026-12-27
 
 - Milestone: select native LTX 2.3 22B FP8 or either installed LTXV 0.9.6 2B checkpoint in the AAOContinuous model dropdown. Compile a compatible child render graph when switching from the standard joint A/V canvas; preserve the saved editor, seed/audio planning, ASMO checkpoint handoff, original soundtrack, rhythmic editorial pipeline and resume fingerprint.
