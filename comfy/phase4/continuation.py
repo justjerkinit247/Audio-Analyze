@@ -11,7 +11,7 @@ import uuid
 
 from .storage import (accepted, assemble, atomic_json, digest, load, save_scene,
                       verify_inputs, checkpoint_quality, validate_audio_length)
-from .timeline import LTX, FAST, FAST_ENCODER, request_clock
+from .timeline import LTX, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, request_clock
 from .motion import (BASELINE, GUIDED, SEMANTIC, GUIDED_PROFILES, BeatTracks, add_motion_route, cue_times,
                      measured_guide_evidence, reference_downscale, LORA)
 
@@ -19,6 +19,15 @@ HERE = Path(__file__).parent
 LOCK = threading.Lock()
 ACTIVE = set()
 
+
+
+def preflight_model_files(model, folder_paths):
+    """Reject missing compatible components before reserving the run."""
+    if model in FAST_MODELS:
+        if not folder_paths.get_full_path("checkpoints", model):
+            raise ValueError(f"Selected LTXV checkpoint is missing: {model}")
+        if not folder_paths.get_full_path("text_encoders", FAST_ENCODER):
+            raise ValueError(f"Selected LTXV model requires text encoder: {FAST_ENCODER}")
 
 
 def reserve_run_root(parent, name):
@@ -72,7 +81,7 @@ def graph(config, root, index):
             elif node["class_type"] == "AAOContinuous":
                 node["inputs"]["scene_execution"] = True
         return result
-    if config.get("model") == FAST:
+    if config.get("model") in FAST_MODELS:
         raise ValueError("FAST requires the connected Version 1.4 FAST production canvas")
     recipe = load(HERE/"native_recipe.json")
     fps = config["fps"]
@@ -269,7 +278,7 @@ class Continuous:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required":{"inputs":("AAO_CONFIG",),"model":([LTX, FAST],),
+        return {"required":{"inputs":("AAO_CONFIG",),"model":([LTX, *FAST_MODELS],),
                 "duration":("FLOAT",{"default":4.0,"min":2.0,"max":400.0,"tooltip":"Total video duration across all scenes, in seconds."}),
                 "fps":("INT",{"default":24,"min":1,"max":120}),
                 "scenes":("INT",{"default":2,"min":1,"max":20}),
@@ -303,6 +312,7 @@ class Continuous:
                 raise ValueError("Automatic IC-LoRA guides require LTX 2.3 and exactly one attempt")
             if prompt and "output_path" in prompt[unique_id]["inputs"]:
                 raise ValueError("Use the dedicated LTX 2.3 automatic guide API, not a custom canvas")
+        preflight_model_files(model, folder_paths)
         # GTRG_FOLDER_SEEDS_V14: one independent scene per supplied image.
         multi_seed = len(inputs["seeds"]) > 1
         if multi_seed:
@@ -346,7 +356,7 @@ class Continuous:
             raise ValueError("Audio Analyze source directory is missing")
         config["repository_modules"] = {str(p.relative_to(source)):digest(p) for p in source.rglob("*.py")}
         if prompt and "output_path" in prompt[unique_id]["inputs"]:
-            config["canvas"] = capture_canvas(prompt, unique_id, model)
+            config["canvas"] = capture_selected_canvas(prompt, unique_id, model)
             config["canvas"][unique_id]["inputs"]["run_name"] = run_name
             from comfy_execution.graph import DynamicPrompt
             from ..asmo_loop import capture_recipe
@@ -355,9 +365,9 @@ class Continuous:
                         if node["class_type"] == "AAOASMOMotionLoop")
             capture_recipe(DynamicPrompt(canvas), gate, inputs)
 
-        if model == FAST and "canvas" not in config:
+        if model in FAST_MODELS and "canvas" not in config:
             raise ValueError("Open the full Version 1.4 FAST production workflow")
-        if model == FAST:
+        if model in FAST_MODELS:
             config["render_size"] = fast_render_size(config["canvas"])
             orch = HERE.parent.parent/"ComfyUI_AudioAnalyze_Orchestration"
             config["orchestration_hashes"] = {p.name:digest(p) for p in orch.glob("*.py")}
@@ -604,6 +614,101 @@ def fast_render_size(canvas):
     return [width,height]
 
 
+def capture_selected_canvas(prompt, controller, model):
+    """Compile the chosen renderer from the existing production canvas.
+
+    The editor is never mutated. Only the child prompt is rewritten; the model
+    and compiled graph are both included in the existing resume fingerprint.
+    """
+    candidate = copy.deepcopy(prompt)
+    control = candidate[controller]["inputs"]
+    if control.get("model") != model:
+        raise ValueError("Controller and selected checkpoint disagree")
+    # The outer readiness gate runs in the parent; the child consumes its
+    # verified source inputs directly, just as the recovered production adapter.
+    source = control.get("inputs")
+    if isinstance(source, list) and candidate[source[0]]["class_type"] == "GTRGDependencyGate":
+        gate = candidate[source[0]]["inputs"]
+        link = gate.get("inputs")
+        if (source[1] != 0 or set(gate) != {"inputs"} or not isinstance(link, list)
+                or link[1] != 0 or candidate[link[0]]["class_type"] != "AAOInputs"):
+            raise ValueError("Readiness gate is not connected to the original inputs")
+        for ident, node in candidate.items():
+            if ident == controller:
+                continue
+            if any(isinstance(value,list) and value[0]==source[0]
+                   for value in node["inputs"].values()):
+                raise ValueError("Readiness gate has an unexpected child connection")
+        control["inputs"] = link
+    if model not in FAST_MODELS:
+        return capture_canvas(candidate, controller, model)
+    # Traverse only the active child ancestry, not unrelated or disabled nodes.
+    reachable = {}
+    def visit(ident):
+        if ident in reachable:
+            return
+        node = candidate[ident]
+        reachable[ident] = node
+        for value in node["inputs"].values():
+            if isinstance(value, list):
+                visit(value[0])
+    visit(controller)
+    def one(kind):
+        ids = [i for i, n in reachable.items() if n["class_type"] == kind]
+        if len(ids) != 1:
+            raise ValueError(f"Expected one connected {kind} for model selection")
+        return ids[0]
+    def args(kind):
+        return reachable[one(kind)]["inputs"]
+    if not any(n["class_type"] == "LTXAVTextEncoderLoader" for n in reachable.values()):
+        return capture_canvas(candidate, controller, model)
+    # Replace the joint A/V branch by a video-only LTXV 2B branch.
+    # Keep controller, audio timing, checkpoints, prompt, ASMO gate and export.
+    ckpt = one("CheckpointLoaderSimple")
+    if reachable[ckpt]["inputs"]["ckpt_name"] not in (LTX, *FAST_MODELS):
+        raise ValueError("Unrecognized source checkpoint")
+    reachable[ckpt]["inputs"]["ckpt_name"] = model
+    enc = one("LTXAVTextEncoderLoader")
+    for kind in ("LTXAVTextEncoderLoader", "LTXVAudioVAELoader"):
+        if args(kind).get("ckpt_name") not in (LTX, *FAST_MODELS):
+            raise ValueError("Unrecognized joint A/V loader checkpoint")
+    candidate[enc] = {"class_type":"CLIPLoader", "inputs":{
+        "clip_name":FAST_ENCODER, "type":"ltxv"}}
+    texts = [n["inputs"] for n in reachable.values() if n["class_type"] == "CLIPTextEncode"]
+    if len(texts) != 2:
+        raise ValueError("Expected positive and negative text encoders")
+    for inputs in texts:
+        inputs["clip"] = [enc, 0]
+    latent = one("LTXVImgToVideoInplace")
+    cond = one("LTXVConditioning")
+    args("CFGGuider").update(model=[ckpt,0], positive=[cond,0], negative=[cond,1],
+                             cfg=1.0 if model == FAST else 3.0)
+    sampler = one("SamplerCustomAdvanced")
+    schedule = one("ManualSigmas")
+    candidate[schedule] = {"class_type":"LTXVScheduler", "inputs": {
+        "steps":8 if model == FAST else 20, "max_shift":2.05, "base_shift":0.95,
+        "stretch":True, "terminal":0.1, "latent":[latent,0]}}
+    args("SamplerCustomAdvanced").update(latent_image=[latent,0], sigmas=[schedule,0])
+    args("VAEDecodeTiled").update(samples=[sampler,0], vae=[ckpt,2])
+    args("LTXVImgToVideoInplace").update(vae=[ckpt,2])
+    dims = args("EmptyLTXVLatentVideo")
+    width,height = dims["width"],dims["height"]
+    # The restored 22B canvas has 320x576 internal and 288x512 output.
+    # Use its explicit portrait output dimensions for the video-only route.
+    if (type(width) is not int or type(height) is not int or
+            width % 32 or height % 32 or width * 16 != height * 9):
+        scales = [n["inputs"] for n in reachable.values() if n["class_type"] == "ImageScale"
+                  and n["inputs"].get("image") == [one("VAEDecodeTiled"),0]]
+        if len(scales) != 1:
+            raise ValueError("Select fixed 9:16 render dimensions divisible by 32")
+        width,height = scales[0]["width"],scales[0]["height"]
+    dims.update(width=width,height=height)
+    for node in reachable.values():
+        if node["class_type"] == "ImageScale":
+            node["inputs"].update(width=width,height=height)
+    return capture_canvas(candidate, controller, model)
+
+
 def capture_canvas(prompt, controller, model):
     """Capture the connected production graph, preserving IDs for Comfy execution highlights."""
     allowed = {n["class_type"] for n in load(HERE/"native_recipe.json").values()}
@@ -655,7 +760,7 @@ def capture_canvas(prompt, controller, model):
         ):
         require(target,port,source,slot)
 
-    guided = model == FAST and any(
+    guided = model in FAST_MODELS and any(
         n["class_type"] == "ASMODynamicRGBGuide"
         for n in captured.values()
     )
@@ -700,7 +805,7 @@ def capture_canvas(prompt, controller, model):
 
     require("LTXVImgToVideoInplace","image","LTXVPreprocess",0)
 
-    if model == FAST:
+    if model in FAST_MODELS:
         forbidden = {"LTXAVTextEncoderLoader", "LTXVAudioVAELoader", "LTXVEmptyLatentAudio",
                      "LTXVConcatAVLatent", "LTXVSeparateAVLatent", "LoraLoaderModelOnly",
                      "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "LTXVCropGuides",

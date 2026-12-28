@@ -3,42 +3,48 @@
 Gospel Twerk Reel Generator - independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
-## 0.15.0-alpha.1 - 2026-12-26
+## 0.16.0-alpha.1 — 2026-12-27
+
+- Milestone: select native LTX 2.3 22B FP8 or either installed LTXV 0.9.6 2B checkpoint in the AAOContinuous model dropdown. Compile a compatible child render graph when switching from the standard joint A/V canvas; preserve the saved editor, seed/audio planning, ASMO checkpoint handoff, original soundtrack, rhythmic editorial pipeline and resume fingerprint.
+- The 2B path uses the LTXV T5 encoder, checkpoint video VAE, video-only latent/scheduler and fixed portrait dimensions; excludes 22B-only text encoding, joint audio latents and IC-LoRA dependencies from the executed child path without removing them from the saved canvas. Distilled profile uses 8 steps/CFG 1, dev profile 20 steps/CFG 3; defaults are not live benchmarks. Missing checkpoint or encoder stops before run allocation.
+- Validation: 33 targeted CPU tests passed, 5 skipped, 4 subtests passed; no paid API, GPU render or generated-media inspection. Native runtime and workstation adapter installation remain to be verified. Select prompt_only for the 2B profiles. GGUF and other renderer families are not yet supported by this adapter; the existing LTX 2.3 native route is preserved. ASMO remains 0.6.0-alpha.4.
+
+## 0.15.0-alpha.1 — 2026-12-26
 
 - Milestone: optional three-layer rhythmic editorial assembly based on Barron's manual Resolve technique. Plan continuous base coverage, rhythmic overlay cuts/fades and independent performance accents with optional pre-beat gaps; durations and FPS remain adjustable. Preserve existing audio-analysis markers and accepted scene checkpoints rather than regenerate scenes (41f957b, 96abf4b, 1606ea9, 7ba1453, 2177802).
 - Add local CPU FFmpeg compositing, original-soundtrack export, ComfyUI controls and preview, and asynchronous post-completion scheduling without requeuing generation (dd54208, bc28645, 6af0386). Preserve the original export; rhythmic output is opt-in.
 - Add a prewired, separately installed ComfyUI editorial variant with both editorial controls disabled by default (4a2bf91). Preserve the original production graph, existing saved workflows, checkpoint schemas and ASMO 0.6.0-alpha.4. Newly installed workflow filenames derive their product labels from versions.json.
 - Evidence: version-registry, workflow-installation and diagnostics CPU regression checks: 19 passed, 8 subtests passed. CPU planner, checkpoint and synthetic compositor tests were added throughout this milestone; the new workflow and diagnostics package were installed on the workstation. No live end-to-end rhythmic export or GPU render is claimed. Existing saved workflows remain usable; install the version-labelled variant to use the new filename. This is a development prerelease, not a formal release tag.
 
-## 0.14.0-alpha.7 - 2026-12-20
+## 0.14.0-alpha.7 — 2026-12-20
 
 - Draft restoration of the original 36-node motion-gate production canvas, with four diagnostics and preserved live telemetry; automatic naming and one attempt. Exact recovered-source capture normalization proposed and tested offline, not installed or added to recognized adapter fingerprints. Full-canvas live validation remains required.
 - Existing Body Motion Observer can schedule a single CPU post-processing observation on a linked GTRG run, wait for terminal rendering status, and display its progress without requeuing the renderer. Explicit model/interpreter required; no automatic retry, no adapter change. Exact prior diagnostic package can be upgraded with a backup and without altering any workflow.
 
-## 0.14.0-alpha.6 - 2026-12-20
+## 0.14.0-alpha.6 — 2026-12-20
 
 - Add visible dependency readiness, live run status and opt-in CPU body motion / cumulative evidence nodes to the existing native editor graph. Retain renderer and API graph, default model/settings, and ASMO version. Install as a separate package without overwriting workstation workflows. Workstation registration and live rendering remain to be verified.
 
-## 0.14.0-alpha.5 - 2026-12-20
+## 0.14.0-alpha.5 — 2026-12-20
 
 - Restore the existing Ollama startup/readiness helper omitted from the newer local night/pilot path. Preparation may start a saved local model service but does not pull or restart; guarded submission requires availability both before and after GPU check without mutating the service. Current default Gemma 3 4B unchanged; no new model selector or inference validation claimed.
 
-## 0.14.0-alpha.4 - 2026-12-20
+## 0.14.0-alpha.4 — 2026-12-20
 
 - Optional two-second, single-scene LTX 2.3 runtime pilot through the existing guarded preparation and submission path. The twelve-second default stays unchanged. CPU regression checks remain mandatory; real model stability and continuation are separate. ASMO unchanged.
 
-## 0.14.0-alpha.3 - 2026-12-20
+## 0.14.0-alpha.3 — 2026-12-20
 
 - Mandatory isolated Windows NVIDIA runtime preflight for the local night preparation and guarded submission, including architecture compatibility, resource diagnostics and tiny synchronized CUDA arithmetic.
 - Guarded submission validates prepared input and adapter fingerprints, runtime identity and idle queue, and records a write-once attempt marker before POST. No automatic retry.
 - Native GPU crash handling is unit-tested with simulated subprocess failures; actual workstation GPU compatibility and manual ComfyUI workflow enforcement remain unverified. ASMO unchanged.
 
-## 0.14.0-alpha.2 - 2026-12-20
+## 0.14.0-alpha.2 — 2026-12-20
 
 - New cloud canary and local CPU preflight preparations record both declared component versions, actual Git checkout identity/dirty status if available, requested model, preparation parameters and artifact/source hashes in a separate write-once sidecar.
 - No changes to existing run or checkpoint manifests, adapter, or the renderer. Actual execution provenance and full GPU validation remain separate. ASMO's runtime version is unchanged; research requirements were documented separately.
 
-## 0.14.0-alpha.1 - 2026-12-20
+## 0.14.0-alpha.1 — 2026-12-20
 
 First formal independently tracked development baseline, not a public release.
 The number 0.14 adopts the owner's proposed pre-1.0 convention; prior

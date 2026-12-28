@@ -33,11 +33,16 @@ class Profile:
 
 LTX = "ltx-2.3-22b-dev-fp8.safetensors"
 FAST = "ltxv-2b-0.9.6-distilled-04-25.safetensors"
+FAST_DEV = "ltxv-2b-0.9.6-dev-04-25.safetensors"
+FAST_MODELS = (FAST, FAST_DEV)
 FAST_ENCODER = "t5xxl_fp8_e4m3fn_scaled.safetensors"
 PROFILES = {LTX: Profile(LTX, 8, 1, 9, 993, 32, (24,), ("last_frame_auto",)),
             FAST: Profile(FAST, 8, 1, 9, 257, 32, (24,), ("last_frame_auto",),
                           audio_conditioning="original audio for ASMO timing and export only",
-                          audio_vae="not required", measured_shape=())}
+                          audio_vae="not required", measured_shape=()),
+            FAST_DEV: Profile(FAST_DEV, 8, 1, 9, 257, 32, (24,), ("last_frame_auto",),
+                              audio_conditioning="original audio for ASMO timing and export only",
+                              audio_vae="not required", measured_shape=())}
 
 
 def nearest(value):
@@ -72,11 +77,11 @@ def request_clock(model, duration, count, fps, rate, overlap=1):
     if model not in PROFILES or fps not in PROFILES[model].tested_fps:
         raise ValueError("Unverified model or conditioning FPS")
     if not 1 <= count <= 20:
-        raise ValueError("Scene count must be 1–20")
+        raise ValueError("Scene count must be 1â€“20")
     windows = boundaries([Fraction(str(duration))/count]*count, fps, rate, PROFILES[model], overlap=overlap)
     low, high = PROFILES[model].planner_seconds
     if any(not low*fps <= w["count"] <= high*fps for w in windows):
-        raise ValueError("Existing ASMO planner requires each output scene to span 2–20 seconds")
+        raise ValueError("Existing ASMO planner requires each output scene to span 2â€“20 seconds")
     return windows
 
 
