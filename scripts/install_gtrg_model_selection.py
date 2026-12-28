@@ -43,37 +43,49 @@ def compile_update(original, repo=ROOT):
     source = (repo/"comfy/phase4/continuation.py").read_text(encoding="utf-8")
     continuation = original["continuation.py"].decode("utf-8").replace("\r\n","\n")
     timeline = original["timeline.py"].decode("utf-8").replace("\r\n","\n")
-    continuation = replace_once(continuation, "LTX, LTX25, FAST, FAST_ENCODER, request_clock",
-                                "LTX, LTX25, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, request_clock")
-    continuation = replace_once(continuation, "([LTX, FAST, LTX25],)", "([LTX, *FAST_MODELS, LTX25],)")
+    def edit(old,new):
+        nonlocal continuation
+        continuation=replace_once(continuation,old,new)
+    edit("LTX, LTX25, FAST, FAST_ENCODER, request_clock",
+         "LTX, LTX25, LTX_DISTILLED, ALTERNATE_AV_MODELS, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, request_clock")
+    edit("([LTX, FAST, LTX25],)", "([LTX, LTX_DISTILLED, *FAST_MODELS, LTX25],)")
     continuation = continuation.replace('config.get("model") == FAST', 'config.get("model") in FAST_MODELS')
     continuation = continuation.replace("model == FAST", "model in FAST_MODELS")
-    continuation = replace_once(continuation, "        # GTRG_FOLDER_SEEDS_V14:",
-                                "        preflight_model_files(model, folder_paths)\n        # GTRG_FOLDER_SEEDS_V14:")
-    # Only the selected 2B path uses the compiler; the recovered 22B/2.5 route is unchanged.
-    continuation = replace_once(continuation, 'config["canvas"] = capture_canvas(prompt, unique_id, model)',
-                                'config["canvas"] = (capture_selected_canvas(prompt, unique_id, model)\n'
-                                '                                if model in FAST_MODELS else capture_canvas(prompt, unique_id, model))')
-    helper = function_source(source,"capture_selected_canvas")
-    # Preserve recovered readiness invariant even though the compiler strips the wrapper.
-    needle = '        control["inputs"] = link'
-    helper = replace_once(helper, needle,
-                         '        windows = [n for n in candidate.values() if n.get("class_type") == "AAOSceneWindow"]\n'
-                         '        if len(windows) != 1 or windows[0]["inputs"].get("inputs") != link:\n'
-                         '            raise ValueError("Readiness gate and scene window must use the same source config")\n'
-                         + needle)
-    continuation = replace_once(continuation, "def capture_canvas(prompt, controller, model):",
-                                function_source(source,"preflight_model_files") + helper +
-                                "def capture_canvas(prompt, controller, model):")
+    edit("        # GTRG_FOLDER_SEEDS_V14:",
+         "        preflight_model_files(model, folder_paths)\n        # GTRG_FOLDER_SEEDS_V14:")
+    edit('config["canvas"] = capture_canvas(prompt, unique_id, model)',
+         'config["canvas"] = (capture_selected_canvas(prompt, unique_id, model)\n'
+         '                                if model in FAST_MODELS or (model in ALTERNATE_AV_MODELS and motion_profile == BASELINE)\n'
+         '                                else capture_canvas(prompt, unique_id, model))')
+    edit('if config.get("model") == LTX25 and (profile not in GUIDED_PROFILES or config.get("attempts") != 1):',
+         'if config.get("model") == LTX25 and profile != BASELINE and (profile not in GUIDED_PROFILES or config.get("attempts") != 1):')
+    edit('            if profile != GUIDED:\n                raise ValueError("Connected LTX 2.5 requires the beat-accent guided profile")\n            verify_ltx25_canvas(config["canvas"])',
+         '            if profile == BASELINE:\n                verify_alternate_av_canvas(config["canvas"], LTX25)\n            elif profile == GUIDED:\n                verify_ltx25_canvas(config["canvas"])\n            else:\n                raise ValueError("Unsupported connected LTX 2.5 motion profile")')
+    edit('if config.get("model") in FAST_MODELS:\n        raise ValueError("FAST requires the connected Version 1.4 FAST production canvas")',
+         'if config.get("model") in (*FAST_MODELS, LTX_DISTILLED) or (config.get("model") == LTX25 and profile == BASELINE):\n        raise ValueError("Selected model requires the connected production canvas")')
+    edit('            if motion_profile not in GUIDED_PROFILES or attempts != 1:\n                raise ValueError("LTX 2.5 pilot requires an automatic guide and exactly one attempt")',
+         '            if motion_profile != BASELINE and (motion_profile not in GUIDED_PROFILES or attempts != 1):\n                raise ValueError("LTX 2.5 guided mode requires exactly one attempt")')
+    edit('and motion_profile != GUIDED:\n                raise ValueError("Connected LTX 2.5 requires the beat-accent guided profile")',
+         'and motion_profile not in (BASELINE, GUIDED):\n                raise ValueError("Connected LTX 2.5 requires prompt_only or beat-accent guided profile")')
+    edit('if model in FAST_MODELS and "canvas" not in config:',
+         'if (model in (*FAST_MODELS,LTX_DISTILLED) or (model == LTX25 and motion_profile == BASELINE)) and "canvas" not in config:')
+    edit('    if model == LTX25:\n        verify_ltx25_canvas(captured)\n        return captured',
+         '    if model in ALTERNATE_AV_MODELS:\n        if model == LTX25 and captured[controller]["inputs"].get("motion_profile") == GUIDED:\n            verify_ltx25_canvas(captured)\n        else:\n            verify_alternate_av_canvas(captured,model)\n        return captured')
+    helper = "".join(function_source(source,name) for name in (
+        "preflight_model_files","compile_alternate_av","verify_alternate_av_canvas","capture_selected_canvas"))
+    edit("def capture_canvas(prompt, controller, model):",helper+"def capture_canvas(prompt, controller, model):")
     timeline = replace_once(timeline, "from dataclasses import dataclass", "from dataclasses import dataclass, replace")
-    timeline = replace_once(timeline, 'FAST_ENCODER =', 'FAST_DEV = "ltxv-2b-0.9.6-dev-04-25.safetensors"\n'
-                            'FAST_MODELS = (FAST, FAST_DEV)\nFAST_ENCODER =')
+    timeline = replace_once(timeline, 'FAST_ENCODER =',
+        'FAST_DEV = "ltxv-2b-0.9.6-dev-04-25.safetensors"\nFAST_MODELS = (FAST, FAST_DEV)\n'
+        'LTX_DISTILLED = "ltx-2.3-22b-distilled-fp8.safetensors"\nALTERNATE_AV_MODELS = (LTX_DISTILLED, LTX25)\nFAST_ENCODER =')
     timeline = replace_once(timeline, "def nearest(value):",
-                            "PROFILES[FAST_DEV] = replace(PROFILES[FAST], checkpoint=FAST_DEV)\n\n\ndef nearest(value):")
+        "PROFILES[FAST_DEV] = replace(PROFILES[FAST], checkpoint=FAST_DEV)\n"
+        "PROFILES[LTX_DISTILLED] = replace(PROFILES[LTX], checkpoint=LTX_DISTILLED)\n\n\ndef nearest(value):")
     changed = {"continuation.py":continuation, "timeline.py":timeline}
-    for name, text in changed.items():
-        compile(text, name, "exec")
+    for name,text in changed.items():
+        compile(text,name,"exec")
     return {name:text.encode("utf-8") for name,text in changed.items()}
+
 
 def install(portable, *, apply=False, repo=ROOT):
     comfy = Path(portable).resolve()/"ComfyUI"
@@ -83,14 +95,23 @@ def install(portable, *, apply=False, repo=ROOT):
     original = {name:(adapter/name).read_bytes() for name in FILES}
     # Recognize reruns by rebuilding the exact saved original and comparing bytes.
     backups = comfy/"user/gtrg_node_backups"
+    previous_pair = {
+        "continuation.py":"b0f176cc6accff85fc4947673b3d0cf80fc398a297401c0f608b345110274588",
+        "timeline.py":"6a300e55a600eaaa6295d245ff9924970daf3f4655b68b5658fdb880f6ee50a6",
+    }
+    baseline = None
     for backup in backups.glob("model-selection-*"):
         if not all((backup/name).is_file() for name in FILES):
             continue
         saved = {name:(backup/name).read_bytes() for name in FILES}
         if {name:digest(saved[name]) for name in FILES} == RECOVERED:
+            baseline = saved
             if original == compile_update(saved,repo):
                 return {"status":"already_installed","backup":str(backup)}
-    changed = compile_update(original,repo)
+    if baseline is not None and {name:digest(original[name]) for name in FILES} == previous_pair:
+        changed = compile_update(baseline,repo)
+    else:
+        changed = compile_update(original,repo)
     result = {"status":"ready","files":list(FILES),
               "before":{name:digest(original[name]) for name in FILES},
               "after":{name:digest(changed[name]) for name in FILES}}

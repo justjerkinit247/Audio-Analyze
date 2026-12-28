@@ -46,7 +46,7 @@ def test_exact_recovered_adapter_install(tmp_path):
     timeline=(dest/"timeline.py").read_text(encoding="utf-8")
     scope={}
     exec(compile(timeline,"timeline.py","exec"),scope)
-    assert set(scope["PROFILES"]) == {scope["LTX"],scope["LTX25"],scope["FAST"],scope["FAST_DEV"]}
+    assert set(scope["PROFILES"]) == {scope["LTX"],scope["LTX25"],scope["FAST"],scope["FAST_DEV"],scope["LTX_DISTILLED"]}
     assert scope["PROFILES"][scope["LTX25"]].audio_vae.startswith("separate")
     controller=next(n for n in ast.parse(continuation).body if isinstance(n,ast.ClassDef) and n.name=="Continuous")
     fn=next(n for n in controller.body if isinstance(n,ast.FunctionDef) and n.name=="INPUT_TYPES")
@@ -54,3 +54,28 @@ def test_exact_recovered_adapter_install(tmp_path):
     scope.update(BASELINE="prompt_only",GUIDED_PROFILES=("beat_guided",))
     exec(compile(ast.Module(body=[fn],type_ignores=[]),"controller.py","exec"),scope)
     assert set(scope["INPUT_TYPES"](None)["required"]["model"][0])==set(scope["PROFILES"])
+
+    # Execute only the graph compiler functions from the exact patched source,
+    # not Comfy modules or model loaders.
+    import copy
+    import json
+    from test_gtrg_full_canvas_capture import projection, workflow
+    scope.update(copy=copy,Path=Path,HERE=ROOT/"comfy/phase4",load=lambda path:json.loads(path.read_text()))
+    names={"compile_alternate_av","verify_alternate_av_canvas","capture_selected_canvas","capture_canvas","graph"}
+    tree=ast.parse(continuation)
+    for node in tree.body:
+        if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id in {
+                "LTX25_UNET","LTX25_CLIP","LTX25_VIDEO_VAE","LTX25_AUDIO_VAE"} for t in node.targets):
+            exec(compile(ast.Module(body=[node],type_ignores=[]),"constants.py","exec"),scope)
+        elif isinstance(node,ast.FunctionDef) and node.name in names:
+            exec(compile(ast.Module(body=[node],type_ignores=[]),"route.py","exec"),scope)
+    scope.update(GUIDED="beat_accent_ic_lora")
+    for model in scope["PROFILES"]:
+        prompt=projection(workflow())
+        prompt["31"]["inputs"]["model"]=model
+        saved=copy.deepcopy(prompt)
+        child=scope["capture_selected_canvas"](prompt,"31",model)
+        assert prompt==saved
+        assert child["31"]["inputs"]["output_path"]==["30",0]
+        assert child["30"]["inputs"]["checkpoint"]==["29",0]
+        assert scope["graph"]({"model":model,"canvas":child},Path("run"),1)["31"]["inputs"]["scene_execution"]

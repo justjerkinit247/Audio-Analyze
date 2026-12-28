@@ -3,6 +3,12 @@
 Gospel Twerk Reel Generator - independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.17.0-alpha.1 — 2026-12-27
+
+- Milestone: a single connected production canvas now compiles the selected native LTX 2.3 dev or distilled FP8, either LTXV 0.9.6 2B checkpoint, or LTX 2.5 distilled GGUF prompt-only child route. All retain the existing audio planning, scene/checkpoint chain, original soundtrack and optional rhythmic editor/export. Preserve saved canvas and existing recovered LTX 2.5 guided route.
+- LTX 2.3 distilled FP8 uses its own checkpoint and no additional distillation LoRA; LTX 2.5 uses its independent UNET, GGUF text encoder and separate audio/video VAEs without IC-LoRA. The component files were located in the configured workstation model libraries, including E:/AI_MODELS. The standalone LTX 2.3 Q2 GGUF transformer is not exposed until its matching components and execution route are verified.
+- The guarded workstation installer supports the audited original pair and the recognized preceding installer build with its original backup, preserves the prior guided route and refuses unknown source changes. Evidence: 38 targeted CPU tests passed, 5 skipped, 4 subtests passed, including all five controller paths from the actual recovered adapter in a temporary test directory. No GPU render, paid API or media inspection. Live workstation installation and runtime stability remain unverified. ASMO unchanged.
+
 ## 0.16.0-alpha.2 — 2026-12-27
 
 - Add guarded workstation installer for the exact audited recovered adapter pair. Integrate 2B dropdown routing without replacing the recovered LTX 2.5 guided path, existing workflow files, package dependencies or other adapter modules. The default invocation is read-only; explicit --apply requires the idle server to be closed, saves the original pair and a receipt, refuses unknown sources, and recognizes an identical repeated installation.

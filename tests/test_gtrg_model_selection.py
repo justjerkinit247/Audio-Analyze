@@ -59,3 +59,40 @@ def test_missing_encoder_or_checkpoint_stops_before_generation():
         c.preflight_model_files(FAST,paths)
     paths.get_full_path=lambda folder,name: "present"
     c.preflight_model_files(FAST,paths)
+
+@pytest.mark.parametrize("model",[c.LTX_DISTILLED,c.LTX25])
+def test_alternate_av_profiles_preserve_full_workflow(model):
+    prompt=projection(workflow())
+    prompt["31"]["inputs"]["model"]=model
+    saved=copy.deepcopy(prompt)
+    child=c.capture_selected_canvas(prompt,"31",model)
+    assert prompt==saved
+    assert child["31"]["inputs"]["model"]==model
+    assert child["31"]["inputs"]["output_path"]==["30",0]
+    assert child["30"]["inputs"]["checkpoint"]==["29",0]
+    assert child["29"]["inputs"]["context"]==["28",1]
+    assert {n["class_type"] for n in child.values()}.isdisjoint(
+        {"LoraLoaderModelOnly","LTXICLoRALoaderModelOnly","LTXAddVideoICLoRAGuide"})
+    assert child["25"]["inputs"]["video_latent"]==["23",0]
+    if model==c.LTX25:
+        assert child["4"]["class_type"]=="UnetLoaderGGUF"
+        assert child["20"]["inputs"]["clip_name"]==c.LTX25_CLIP
+        assert child["21"]["inputs"]["vae_name"]==c.LTX25_AUDIO_VAE
+        assert child["22"]["inputs"]["vae_name"]==c.LTX25_VIDEO_VAE
+    else:
+        for ident in ("4","20","21"):
+            assert child[ident]["inputs"]["ckpt_name"]==model
+    assert c.graph({"model":model,"canvas":child},Path("run"),1)["31"]["inputs"]["scene_execution"]
+    for node in child.values():
+        for value in node["inputs"].values():
+            if isinstance(value,list):
+                assert value[0] in child
+    assert sum(w["count"] for w in request_clock(model,4,2,24,48000))==96
+
+def test_alternate_av_rejects_wrong_vae():
+    prompt=projection(workflow())
+    prompt["31"]["inputs"]["model"]=c.LTX25
+    child=c.capture_selected_canvas(prompt,"31",c.LTX25)
+    child["21"]["inputs"]["vae_name"]="wrong"
+    with pytest.raises(ValueError,match="VAE pair"):
+        c.capture_canvas(child,"31",c.LTX25)

@@ -11,11 +11,15 @@ import uuid
 
 from .storage import (accepted, assemble, atomic_json, digest, load, save_scene,
                       verify_inputs, checkpoint_quality, validate_audio_length)
-from .timeline import LTX, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, request_clock
+from .timeline import LTX, LTX_DISTILLED, LTX25, ALTERNATE_AV_MODELS, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, request_clock
 from .motion import (BASELINE, GUIDED, SEMANTIC, GUIDED_PROFILES, BeatTracks, add_motion_route, cue_times,
                      measured_guide_evidence, reference_downscale, LORA)
 
 HERE = Path(__file__).parent
+LTX25_UNET = str(Path("distilled") / LTX25)
+LTX25_CLIP = "gemma4-12b-with-proj-ltx-2.5-Q2_K.gguf"
+LTX25_VIDEO_VAE = "ltx-2.5-video-vae-conv-bf16.safetensors"
+LTX25_AUDIO_VAE = "ltx-2.5-audio-vae-bf16.safetensors"
 LOCK = threading.Lock()
 ACTIVE = set()
 
@@ -23,6 +27,13 @@ ACTIVE = set()
 
 def preflight_model_files(model, folder_paths):
     """Reject missing compatible components before reserving the run."""
+    if model in ALTERNATE_AV_MODELS:
+        required = (("checkpoints",model),) if model == LTX_DISTILLED else (
+            ("unet",LTX25_UNET),("clip",LTX25_CLIP),
+            ("vae",LTX25_VIDEO_VAE),("vae",LTX25_AUDIO_VAE))
+        for kind,name in required:
+            if not folder_paths.get_full_path(kind,name):
+                raise ValueError(f"Selected model component is missing: {name}")
     if model in FAST_MODELS:
         if not folder_paths.get_full_path("checkpoints", model):
             raise ValueError(f"Selected LTXV checkpoint is missing: {model}")
@@ -81,8 +92,8 @@ def graph(config, root, index):
             elif node["class_type"] == "AAOContinuous":
                 node["inputs"]["scene_execution"] = True
         return result
-    if config.get("model") in FAST_MODELS:
-        raise ValueError("FAST requires the connected Version 1.4 FAST production canvas")
+    if config.get("model") in (*FAST_MODELS, *ALTERNATE_AV_MODELS):
+        raise ValueError("Selected model requires the connected production canvas")
     recipe = load(HERE/"native_recipe.json")
     fps = config["fps"]
     recipe["plan"] = dict(class_type="AAOContinuationPlan",inputs=dict(directory=str(root),index=index))
@@ -278,7 +289,7 @@ class Continuous:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required":{"inputs":("AAO_CONFIG",),"model":([LTX, *FAST_MODELS],),
+        return {"required":{"inputs":("AAO_CONFIG",),"model":([LTX, LTX_DISTILLED, *FAST_MODELS, LTX25],),
                 "duration":("FLOAT",{"default":4.0,"min":2.0,"max":400.0,"tooltip":"Total video duration across all scenes, in seconds."}),
                 "fps":("INT",{"default":24,"min":1,"max":120}),
                 "scenes":("INT",{"default":2,"min":1,"max":20}),
@@ -365,7 +376,7 @@ class Continuous:
                         if node["class_type"] == "AAOASMOMotionLoop")
             capture_recipe(DynamicPrompt(canvas), gate, inputs)
 
-        if model in FAST_MODELS and "canvas" not in config:
+        if model in (*FAST_MODELS, *ALTERNATE_AV_MODELS) and "canvas" not in config:
             raise ValueError("Open the full Version 1.4 FAST production workflow")
         if model in FAST_MODELS:
             config["render_size"] = fast_render_size(config["canvas"])
@@ -614,6 +625,129 @@ def fast_render_size(canvas):
     return [width,height]
 
 
+def compile_alternate_av(prompt, controller, model):
+    """Compile a prompt-only joint A/V child, retaining timing and export nodes."""
+    if model not in ALTERNATE_AV_MODELS:
+        raise ValueError("Unknown alternate A/V profile")
+    graph = copy.deepcopy(prompt)
+    if graph[controller]["inputs"].get("motion_profile", BASELINE) != BASELINE:
+        raise ValueError("Alternate A/V model selection requires prompt_only")
+    connected = {}
+    def visit(ident):
+        if ident in connected:
+            return
+        node = graph[ident]
+        connected[ident] = node
+        for value in node["inputs"].values():
+            if isinstance(value,list):
+                visit(value[0])
+    visit(controller)
+    def one(kind):
+        ids = [i for i,n in connected.items() if n["class_type"]==kind]
+        if len(ids)!=1:
+            raise ValueError(f"Expected one connected {kind} for alternate A/V profile")
+        return ids[0]
+    def args(kind):
+        return connected[one(kind)]["inputs"]
+    # Already compiled child: validate without re-compiling.
+    if model == LTX25 and any(n["class_type"]=="UnetLoaderGGUF" for n in connected.values()):
+        return graph
+    ckpt,enc,audio = (one(k) for k in ("CheckpointLoaderSimple","LTXAVTextEncoderLoader","LTXVAudioVAELoader"))
+    for ident in (ckpt,enc,audio):
+        if connected[ident]["inputs"].get("ckpt_name") not in (LTX,LTX_DISTILLED):
+            raise ValueError("Select an original LTX 2.3 A/V production canvas")
+    cond = one("LTXVConditioning")
+    latent = one("LTXVImgToVideoInplace")
+    concat = one("LTXVConcatAVLatent")
+    separated = one("LTXVSeparateAVLatent")
+    # Both alternate checkpoints are already distilled, and prompt_only
+    # must not execute the old motion guide/IC-LoRA branch.
+    args("CFGGuider").update(model=[ckpt,0],positive=[cond,0],negative=[cond,1],cfg=1.0)
+    args("LTXVConcatAVLatent")["video_latent"]=[latent,0]
+    args("SamplerCustomAdvanced")["latent_image"]=[concat,0]
+    args("VAEDecodeTiled")["samples"]=[separated,0]
+    if model == LTX_DISTILLED:
+        for ident in (ckpt,enc,audio):
+            connected[ident]["inputs"]["ckpt_name"]=model
+        return graph
+    graph[ckpt]={"class_type":"UnetLoaderGGUF","inputs":{"unet_name":LTX25_UNET}}
+    graph[enc]={"class_type":"CLIPLoaderGGUF","inputs":{"clip_name":LTX25_CLIP,"type":"ltxv"}}
+    graph[audio]={"class_type":"VAELoader","inputs":{"vae_name":LTX25_AUDIO_VAE}}
+    # Reuse the old distillation LoRA node ID if present; otherwise allocate
+    # a unique unused ID. All original editor nodes remain untouched.
+    old=[i for i,n in connected.items() if n["class_type"]=="LoraLoaderModelOnly"]
+    vae=old[0] if len(old)==1 else str(max([int(i) for i in graph if i.isdigit()]+[0])+1)
+    graph[vae]={"class_type":"VAELoader","inputs":{"vae_name":LTX25_VIDEO_VAE}}
+    args("LTXVImgToVideoInplace")["vae"]=[vae,0]
+    args("VAEDecodeTiled")["vae"]=[vae,0]
+    args("KSamplerSelect")["sampler_name"]="euler_ancestral"
+    return graph
+
+
+def verify_alternate_av_canvas(canvas, model):
+    """Reject stale 22B-only guides and mismatched model/encoder/VAE connections."""
+    kinds={n["class_type"] for n in canvas.values()}
+    forbidden={"LoraLoaderModelOnly","LTXICLoRALoaderModelOnly","LTXAddVideoICLoRAGuide",
+               "LTXVCropGuides","ASMOAutomaticTrajectoryV1","LTXVDrawTracks"}
+    if kinds & forbidden:
+        raise ValueError("Prompt-only alternate A/V cannot use 2.3 guide or distillation LoRAs")
+    def one(kind):
+        ids=[i for i,n in canvas.items() if n["class_type"]==kind]
+        if len(ids)!=1:
+            raise ValueError(f"Expected one {kind} in alternate A/V child")
+        return ids[0]
+    def require(target,port,source,slot=0):
+        if canvas[one(target)]["inputs"].get(port)!=[one(source),slot]:
+            raise ValueError(f"Alternate A/V connection mismatch: {target}.{port}")
+    for target,port,source,slot in (
+        ("CFGGuider","positive","LTXVConditioning",0),("CFGGuider","negative","LTXVConditioning",1),
+        ("LTXVImgToVideoInplace","latent","EmptyLTXVLatentVideo",0),
+        ("LTXVImgToVideoInplace","image","LTXVPreprocess",0),
+        ("LTXVConcatAVLatent","video_latent","LTXVImgToVideoInplace",0),
+        ("LTXVConcatAVLatent","audio_latent","LTXVEmptyLatentAudio",0),
+        ("LTXVEmptyLatentAudio","frames_number","AAOSceneRenderInputs",3),
+        ("LTXVEmptyLatentAudio","frame_rate","AAOSceneRenderInputs",4),
+        ("SamplerCustomAdvanced","latent_image","LTXVConcatAVLatent",0),
+        ("LTXVSeparateAVLatent","av_latent","SamplerCustomAdvanced",0),
+        ("VAEDecodeTiled","samples","LTXVSeparateAVLatent",0)):
+        require(target,port,source,slot)
+    if model == LTX_DISTILLED:
+        require("CFGGuider","model","CheckpointLoaderSimple")
+        require("LTXVImgToVideoInplace","vae","CheckpointLoaderSimple",2)
+        require("VAEDecodeTiled","vae","CheckpointLoaderSimple",2)
+        require("LTXVEmptyLatentAudio","audio_vae","LTXVAudioVAELoader")
+        encoder=one("LTXAVTextEncoderLoader")
+        for kind in ("CheckpointLoaderSimple","LTXAVTextEncoderLoader","LTXVAudioVAELoader"):
+            if canvas[one(kind)]["inputs"].get("ckpt_name")!=model:
+                raise ValueError("Alternate FP8 checkpoint mismatch")
+    else:
+        require("CFGGuider","model","UnetLoaderGGUF")
+        if canvas[one("UnetLoaderGGUF")]["inputs"]["unet_name"].replace(chr(92),"/")!=LTX25_UNET.replace(chr(92),"/"):
+            raise ValueError("Wrong LTX 2.5 UNET")
+        encoder=one("CLIPLoaderGGUF")
+        if canvas[encoder]["inputs"]!={"clip_name":LTX25_CLIP,"type":"ltxv"}:
+            raise ValueError("Wrong LTX 2.5 text encoder")
+        vaes={n["inputs"]["vae_name"]:i for i,n in canvas.items() if n["class_type"]=="VAELoader"}
+        if set(vaes)!={LTX25_VIDEO_VAE,LTX25_AUDIO_VAE}:
+            raise ValueError("Wrong LTX 2.5 VAE pair")
+        for target,port,name in (("LTXVImgToVideoInplace","vae",LTX25_VIDEO_VAE),
+                                 ("VAEDecodeTiled","vae",LTX25_VIDEO_VAE),
+                                 ("LTXVEmptyLatentAudio","audio_vae",LTX25_AUDIO_VAE)):
+            if canvas[one(target)]["inputs"].get(port)!=[vaes[name],0]:
+                raise ValueError("Wrong LTX 2.5 VAE connection")
+    text_nodes=[n for n in canvas.values() if n["class_type"]=="CLIPTextEncode"]
+    if len(text_nodes)!=2 or any(n["inputs"].get("clip")!=[encoder,0] for n in text_nodes):
+        raise ValueError("Alternate A/V text encoder connection mismatch")
+    # The decoder still must feed the actual checkpoint/export chain.
+    for kind,port,origin in (("AAOASMOMotionLoop","images","VAEDecodeTiled"),
+                             ("LTXVPreprocess","image","AAOSceneRenderInputs")):
+        link=canvas[one(kind)]["inputs"][port]
+        if canvas[link[0]]["class_type"]=="ImageScale" and link[1]==0:
+            link=canvas[link[0]]["inputs"]["image"]
+        if link!=[one(origin),0]:
+            raise ValueError("Alternate A/V image route disconnected")
+
+
 def capture_selected_canvas(prompt, controller, model):
     """Compile the chosen renderer from the existing production canvas.
 
@@ -639,7 +773,12 @@ def capture_selected_canvas(prompt, controller, model):
             if any(isinstance(value,list) and value[0]==source[0]
                    for value in node["inputs"].values()):
                 raise ValueError("Readiness gate has an unexpected child connection")
+        windows = [n for n in candidate.values() if n.get("class_type") == "AAOSceneWindow"]
+        if len(windows) != 1 or windows[0]["inputs"].get("inputs") != link:
+            raise ValueError("Readiness gate and scene window must use the same source config")
         control["inputs"] = link
+    if model in ALTERNATE_AV_MODELS:
+        return capture_canvas(compile_alternate_av(candidate, controller, model), controller, model)
     if model not in FAST_MODELS:
         return capture_canvas(candidate, controller, model)
     # Traverse only the active child ancestry, not unrelated or disabled nodes.
@@ -718,6 +857,8 @@ def capture_canvas(prompt, controller, model):
     allowed.update({"ImageScale", "ASMOAutomaticTrajectoryV1", "LTXVDrawTracks",
                     "LTXICLoRALoaderModelOnly", "LTXAddVideoICLoRAGuide", "LTXVCropGuides"})
     allowed.update({"CLIPLoader", "LTXVScheduler","ManualSigmas","LTXVAddGuide","LTXVCropGuides","ASMODynamicRGBGuide"})
+    if model == LTX25:
+        allowed.update({"UnetLoaderGGUF","CLIPLoaderGGUF","VAELoader"})
     captured = {}
     def visit(ident,active):
         if ident in active:
@@ -759,6 +900,10 @@ def capture_canvas(prompt, controller, model):
 
         ):
         require(target,port,source,slot)
+
+    if model in ALTERNATE_AV_MODELS:
+        verify_alternate_av_canvas(captured, model)
+        return captured
 
     guided = model in FAST_MODELS and any(
         n["class_type"] == "ASMODynamicRGBGuide"
