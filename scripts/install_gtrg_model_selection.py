@@ -71,8 +71,10 @@ def compile_update(original, repo=ROOT):
          'if (model in (*FAST_MODELS,LTX_DISTILLED) or (model == LTX25 and motion_profile == BASELINE)) and "canvas" not in config:')
     edit('    if model == LTX25:\n        verify_ltx25_canvas(captured)\n        return captured',
          '    if model in ALTERNATE_AV_MODELS:\n        if model == LTX25 and captured[controller]["inputs"].get("motion_profile") == GUIDED:\n            verify_ltx25_canvas(captured)\n        else:\n            verify_alternate_av_canvas(captured,model)\n        return captured')
+    edit('            canvas = config["canvas"]\n            gate = next',
+         '            canvas = config["canvas"]\n            prepare_ic_lora_canvas(canvas, folder_paths)\n            gate = next')
     helper = "".join(function_source(source,name) for name in (
-        "preflight_model_files","compile_alternate_av","verify_alternate_av_canvas","capture_selected_canvas"))
+        "preflight_model_files","prepare_ic_lora_canvas","compile_alternate_av","verify_alternate_av_canvas","capture_selected_canvas"))
     edit("def capture_canvas(prompt, controller, model):",helper+"def capture_canvas(prompt, controller, model):")
     timeline = replace_once(timeline, "from dataclasses import dataclass", "from dataclasses import dataclass, replace")
     timeline = replace_once(timeline, 'FAST_ENCODER =',
@@ -99,6 +101,10 @@ def install(portable, *, apply=False, repo=ROOT):
         "continuation.py":"b0f176cc6accff85fc4947673b3d0cf80fc398a297401c0f608b345110274588",
         "timeline.py":"6a300e55a600eaaa6295d245ff9924970daf3f4655b68b5658fdb880f6ee50a6",
     }
+    previous_017_pair = {
+        "continuation.py":"ec07a98bc680fabe9e5f22f5a92e72249ae98c085bc87454882370afef45a2cc",
+        "timeline.py":"84756a706ac5002e6c56aec7d41166f1f0855d0201daaf8929de93048365005b",
+    }
     baseline = None
     for backup in backups.glob("model-selection-*"):
         if not all((backup/name).is_file() for name in FILES):
@@ -108,7 +114,7 @@ def install(portable, *, apply=False, repo=ROOT):
             baseline = saved
             if original == compile_update(saved,repo):
                 return {"status":"already_installed","backup":str(backup)}
-    if baseline is not None and {name:digest(original[name]) for name in FILES} == previous_pair:
+    if baseline is not None and {name:digest(original[name]) for name in FILES} in (previous_pair, previous_017_pair):
         changed = compile_update(baseline,repo)
     else:
         changed = compile_update(original,repo)

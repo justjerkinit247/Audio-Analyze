@@ -372,6 +372,7 @@ class Continuous:
             from comfy_execution.graph import DynamicPrompt
             from ..asmo_loop import capture_recipe
             canvas = config["canvas"]
+            prepare_ic_lora_canvas(canvas, folder_paths)
             gate = next(ident for ident, node in canvas.items()
                         if node["class_type"] == "AAOASMOMotionLoop")
             capture_recipe(DynamicPrompt(canvas), gate, inputs)
@@ -608,6 +609,79 @@ class Export:
             return (str(root/f"scene_{index:03}"/"accepted.json"),)
         rows = accepted(root,manifest["key"],config["windows"])
         return (self.finish(root,rows,config)["path"],)
+
+
+def prepare_ic_lora_canvas(canvas, folder_paths):
+    """Align the connected IC-LoRA child before submission; never edit the export size.
+
+    The seed/track canvas and the video latent must share a 32*reference_factor
+    pixel grid. Read the selected LoRA header, not its (possibly stale) widget.
+    """
+    guides = [n for n in canvas.values() if n["class_type"] == "LTXAddVideoICLoRAGuide"]
+    if not guides:
+        return
+    if len(guides) != 1:
+        raise ValueError("Expected one connected IC-LoRA guide")
+
+    def linked(args, port, kind, slot=0):
+        link = args.get(port)
+        if (not isinstance(link, list) or len(link) != 2 or link[1] != slot
+                or canvas.get(link[0], {}).get("class_type") != kind):
+            raise ValueError(f"IC-LoRA preflight: expected {kind} at {port}")
+        return canvas[link[0]]["inputs"]
+
+    def dimensions(args):
+        size = (args.get("width"), args.get("height"))
+        if any(type(v) is not int or v <= 0 for v in size):
+            raise ValueError("IC-LoRA preflight requires fixed positive dimensions")
+        return size
+
+    guide = guides[0]["inputs"]
+    lora = linked(guide, "latent_downscale_factor", "LTXICLoRALoaderModelOnly", 1)
+    path = folder_paths.get_full_path("loras", lora["lora_name"])
+    if not path:
+        raise ValueError("IC-LoRA preflight: selected motion-control LoRA is missing")
+    factor = reference_downscale(path)
+    grid = 32 * int(factor)
+    image_latent = linked(guide, "latent", "LTXVImgToVideoInplace")
+    latent = linked(image_latent, "latent", "EmptyLTXVLatentVideo")
+    preprocess = linked(image_latent, "image", "LTXVPreprocess")
+    seed = linked(preprocess, "image", "ImageScale")
+    draw = linked(guide, "image", "LTXVDrawTracks")
+    tracks_link = draw.get("tracks")
+    tracks_node = canvas.get(tracks_link[0], {}) if isinstance(tracks_link, list) and len(tracks_link) == 2 else {}
+    track_kind = tracks_node.get("class_type")
+    if track_kind == "ASMOAutomaticTrajectoryV1":
+        tracks = linked(draw, "tracks", track_kind)
+        if linked(tracks, "image", "ImageScale") is not seed:
+            raise ValueError("IC-LoRA preflight: ASMO seed canvas differs from render seed")
+    elif track_kind == "AAOBeatTracks":
+        tracks = linked(draw, "tracks", track_kind)
+    else:
+        raise ValueError("IC-LoRA preflight: unsupported track source")
+
+    # Require the existing decoded-image output scaler before changing render
+    # dimensions. Its dimensions, crop, and downstream links remain untouched.
+    gates = [n["inputs"] for n in canvas.values() if n["class_type"] == "AAOASMOMotionLoop"]
+    if len(gates) != 1:
+        raise ValueError("IC-LoRA preflight: expected one ASMO gate")
+    output = linked(gates[0], "images", "ImageScale")
+    linked(output, "image", "VAEDecodeTiled")
+    if output is seed:
+        raise ValueError("IC-LoRA preflight: seed and output scalers must differ")
+    dimensions(output)
+    sizes = [dimensions(latent), dimensions(seed), dimensions(draw)]
+    if track_kind == "AAOBeatTracks":
+        sizes.append(dimensions(tracks))
+    # Preserve requested internal detail and round up only as needed. A larger
+    # requested seed/guide canvas is not silently reduced to the output size.
+    width, height = tuple(((max(axis) + grid - 1) // grid) * grid for axis in zip(*sizes))
+    if track_kind == "AAOBeatTracks" and (width, height) != (320, 576):
+        raise ValueError("IC-LoRA preflight: dedicated beat tracks require 320x576")
+    for args in (latent, seed, draw):
+        args.update(width=width, height=height)
+    if track_kind == "AAOBeatTracks":
+        tracks.update(width=width, height=height)
 
 
 def fast_render_size(canvas):

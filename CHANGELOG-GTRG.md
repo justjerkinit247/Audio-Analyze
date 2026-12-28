@@ -3,6 +3,11 @@
 Gospel Twerk Reel Generator - independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.17.0-alpha.2 - 2026-12-28
+
+- Repair the connected IC-LoRA latent canvas before the child render is submitted: read the selected motion LoRA header, align seed, latent and track dimensions to the reference grid, retain the existing decoded-output scaler and fail early on unsupported connections or dimensions. The reported 288x512 latent with a 320x576 guide now uses 320x576 internally and retains 288x512 output. The saved editor and ASMO behavior are unchanged.
+- Extend the guarded recovered-adapter installer to recognize the previous five-profile build. Evidence: 13 targeted CPU tests passed (dimension regression, model routing and exact recovered-adapter installation). No GPU validation or production render performed; live runtime stability remains unverified. ASMO version unchanged.
+
 ## 0.17.0-alpha.1 — 2026-12-27
 
 - Milestone: a single connected production canvas now compiles the selected native LTX 2.3 dev or distilled FP8, either LTXV 0.9.6 2B checkpoint, or LTX 2.5 distilled GGUF prompt-only child route. All retain the existing audio planning, scene/checkpoint chain, original soundtrack and optional rhythmic editor/export. Preserve saved canvas and existing recovered LTX 2.5 guided route.
