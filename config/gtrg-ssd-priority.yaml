@@ -1,0 +1,8 @@
+gtrg_ssd:
+  base_path: C:/AI_MODELS
+  is_default: true
+  unet: unet
+  diffusion_models: unet
+  text_encoders: text_encoders
+  vae: vae
+  latent_upscale_models: latent_upscale_models
