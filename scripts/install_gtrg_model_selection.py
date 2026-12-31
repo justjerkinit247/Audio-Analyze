@@ -47,11 +47,13 @@ def compile_update(original, repo=ROOT):
         nonlocal continuation
         continuation=replace_once(continuation,old,new)
     edit("LTX, LTX25, FAST, FAST_ENCODER, request_clock",
-         "LTX, LTX25, LTX_DISTILLED, ALTERNATE_AV_MODELS, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, request_clock")
-    edit("([LTX, FAST, LTX25],)", "([LTX, LTX_DISTILLED, *FAST_MODELS, LTX25],)")
+         "LTX, LTX25, LTX_DISTILLED, LTX2, ALTERNATE_AV_MODELS, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, ROUTED_MODELS, request_clock")
+    edit("([LTX, FAST, LTX25],)", "([*ROUTED_MODELS],)")
     continuation = continuation.replace('config.get("model") == FAST', 'config.get("model") in FAST_MODELS')
     continuation = continuation.replace("model == FAST", "model in FAST_MODELS")
     edit("        # GTRG_FOLDER_SEEDS_V14:",
+         "        if model not in ROUTED_MODELS:\n"
+         "            raise ValueError(\"Select an LTX Video 2B or original LTX-2 19B model\")\n"
          "        preflight_model_files(model, folder_paths)\n        # GTRG_FOLDER_SEEDS_V14:")
     edit('config["canvas"] = capture_canvas(prompt, unique_id, model)',
          'config["canvas"] = (capture_selected_canvas(prompt, unique_id, model)\n'
@@ -68,25 +70,44 @@ def compile_update(original, repo=ROOT):
     edit('and motion_profile != GUIDED:\n                raise ValueError("Connected LTX 2.5 requires the beat-accent guided profile")',
          'and motion_profile not in (BASELINE, GUIDED):\n                raise ValueError("Connected LTX 2.5 requires prompt_only or beat-accent guided profile")')
     edit('if model in FAST_MODELS and "canvas" not in config:',
-         'if (model in (*FAST_MODELS,LTX_DISTILLED) or (model == LTX25 and motion_profile == BASELINE)) and "canvas" not in config:')
+         'if (model in (*FAST_MODELS,LTX_DISTILLED,LTX2) or (model == LTX25 and motion_profile == BASELINE)) and "canvas" not in config:')
     edit('    if model == LTX25:\n        verify_ltx25_canvas(captured)\n        return captured',
          '    if model in ALTERNATE_AV_MODELS:\n        if model == LTX25 and captured[controller]["inputs"].get("motion_profile") == GUIDED:\n            verify_ltx25_canvas(captured)\n        else:\n            verify_alternate_av_canvas(captured,model)\n        return captured')
     edit('            canvas = config["canvas"]\n            gate = next',
          '            canvas = config["canvas"]\n            prepare_ic_lora_canvas(canvas, folder_paths)\n            gate = next')
-    helper = "".join(function_source(source,name) for name in (
+    helper = 'LTX2_ENCODER = "gemma_3_12B_it_fp4_mixed.safetensors"\n\n' + "".join(function_source(source,name) for name in (
         "preflight_model_files","prepare_ic_lora_canvas","compile_alternate_av","verify_alternate_av_canvas","capture_selected_canvas"))
     edit("def capture_canvas(prompt, controller, model):",helper+"def capture_canvas(prompt, controller, model):")
     timeline = replace_once(timeline, "from dataclasses import dataclass", "from dataclasses import dataclass, replace")
     timeline = replace_once(timeline, 'FAST_ENCODER =',
         'FAST_DEV = "ltxv-2b-0.9.6-dev-04-25.safetensors"\nFAST_MODELS = (FAST, FAST_DEV)\n'
-        'LTX_DISTILLED = "ltx-2.3-22b-distilled-fp8.safetensors"\nALTERNATE_AV_MODELS = (LTX_DISTILLED, LTX25)\nFAST_ENCODER =')
+        'LTX_DISTILLED = "ltx-2.3-22b-distilled-fp8.safetensors"\n'
+        'LTX2 = "ltx-2-19b-distilled.safetensors"\n'
+        'ALTERNATE_AV_MODELS = (LTX_DISTILLED, LTX2, LTX25)\n'
+        'ROUTED_MODELS = (*FAST_MODELS, LTX2)\nFAST_ENCODER =')
     timeline = replace_once(timeline, "def nearest(value):",
         "PROFILES[FAST_DEV] = replace(PROFILES[FAST], checkpoint=FAST_DEV)\n"
-        "PROFILES[LTX_DISTILLED] = replace(PROFILES[LTX], checkpoint=LTX_DISTILLED)\n\n\ndef nearest(value):")
+        "PROFILES[LTX_DISTILLED] = replace(PROFILES[LTX], checkpoint=LTX_DISTILLED)\n"
+        "PROFILES[LTX2] = replace(PROFILES[FAST], checkpoint=LTX2, audio_conditioning="
+        "'empty joint audio latent; original soundtrack for export', audio_vae='native checkpoint')\n\n\ndef nearest(value):")
     changed = {"continuation.py":continuation, "timeline.py":timeline}
     for name,text in changed.items():
         compile(text,name,"exec")
     return {name:text.encode("utf-8") for name,text in changed.items()}
+
+
+def matches_previous_receipt(backup, installed):
+    """Recognize an unchanged previous installation using its backup and receipt."""
+    try:
+        receipt = json.loads((backup/"receipt.json").read_text(encoding="utf-8"))
+        before = {name:digest((backup/name).read_bytes()) for name in FILES}
+        after = {name:digest(installed[name]) for name in FILES}
+        return (receipt.get("status") == "installed" and receipt.get("before") == before
+                and receipt.get("after") == after
+                and b"def prepare_ic_lora_canvas(" in installed["continuation.py"]
+                and b"ROUTED_MODELS" not in installed["continuation.py"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def install(portable, *, apply=False, repo=ROOT):
@@ -114,7 +135,10 @@ def install(portable, *, apply=False, repo=ROOT):
             baseline = saved
             if original == compile_update(saved,repo):
                 return {"status":"already_installed","backup":str(backup)}
-    if baseline is not None and {name:digest(original[name]) for name in FILES} in (previous_pair, previous_017_pair):
+    prior_receipt = any(matches_previous_receipt(backup, original)
+                        for backup in backups.glob("model-selection-*") if backup.is_dir())
+    if baseline is not None and ({name:digest(original[name]) for name in FILES} in (previous_pair, previous_017_pair)
+                                 or prior_receipt):
         changed = compile_update(baseline,repo)
     else:
         changed = compile_update(original,repo)

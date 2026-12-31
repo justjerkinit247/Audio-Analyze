@@ -1,6 +1,7 @@
 gtrg_ssd:
   base_path: C:/AI_MODELS
   is_default: true
+  checkpoints: checkpoints
   unet: unet
   diffusion_models: unet
   text_encoders: text_encoders

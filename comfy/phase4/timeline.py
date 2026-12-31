@@ -34,13 +34,16 @@ class Profile:
 LTX = "ltx-2.3-22b-dev-fp8.safetensors"
 LTX_DISTILLED = "ltx-2.3-22b-distilled-fp8.safetensors"
 LTX25 = "ltx-2.5-22b-distilled-UD-Q2_K_XL.gguf"
-ALTERNATE_AV_MODELS = (LTX_DISTILLED, LTX25)
+LTX2 = "ltx-2-19b-distilled.safetensors"
+ALTERNATE_AV_MODELS = (LTX_DISTILLED, LTX2, LTX25)
 FAST = "ltxv-2b-0.9.6-distilled-04-25.safetensors"
 FAST_DEV = "ltxv-2b-0.9.6-dev-04-25.safetensors"
 FAST_MODELS = (FAST, FAST_DEV)
+ROUTED_MODELS = (*FAST_MODELS, LTX2)
 FAST_ENCODER = "t5xxl_fp8_e4m3fn_scaled.safetensors"
 PROFILES = {LTX: Profile(LTX, 8, 1, 9, 993, 32, (24,), ("last_frame_auto",)),
             LTX_DISTILLED: Profile(LTX_DISTILLED, 8, 1, 9, 993, 32, (24,), ("last_frame_auto",)),
+            LTX2: Profile(LTX2, 8, 1, 9, 257, 32, (24,), ("last_frame_auto",), measured_shape=()),
             LTX25: Profile(LTX25, 8, 1, 9, 241, 32, (24,), ("last_frame_auto",),
                            audio_vae="separate LTX 2.5 video/audio VAEs", measured_shape=(), planner_seconds=(2, 10)),
             FAST: Profile(FAST, 8, 1, 9, 257, 32, (24,), ("last_frame_auto",),

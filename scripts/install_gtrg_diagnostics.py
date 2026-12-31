@@ -17,11 +17,11 @@ PREVIOUS = {
 }
 
 
-def workflow_name(repo, *, rhythmic=False):
+def workflow_name(repo, *, rhythmic=False, routed=False):
     """Label new installations from the canonical component registry."""
     components = json.loads((Path(repo) / "versions.json").read_text(encoding="utf-8"))["components"]
     gtrg, asmo = (components[name]["version"] for name in ("gtrg", "asmo"))
-    suffix = " - Rhythmic Editorial" if rhythmic else ""
+    suffix = " - LTX Video and LTX-2" if routed else " - Rhythmic Editorial" if rhythmic else ""
     return f"GTRG ASMO - GTRG {gtrg} - ASMO {asmo}{suffix}.json"
 
 
@@ -132,13 +132,18 @@ PREVIOUS_RHYTHMIC_EXPORT = {'__init__.py': 'cefe277db2af971ef22643ac9f8d1804034b
 
 
 PREVIOUS_RHYTHMIC_AUTO = {'__init__.py': '0ba08d738eeb530378b487827c5071175cc2d5c5cbbb540217b28d1eae240958', 'web/status.js': '5b84fa6455076ec8db1f54d4a6f3579099beec3cb27e376d1e2d722cc70418e0', 'web/rhythmic.js': '55eb47a021e859ff67d165eb05b5719b411c9ed2549993503d30d0d06ec39fd9'}
+PREVIOUS_MODEL_ROUTER = {
+    "__init__.py": "67991944ced19db7bb011ea0514863d1d856240f89b77e461f43b79738059d1b",
+    "web/rhythmic.js": "55eb47a021e859ff67d165eb05b5719b411c9ed2549993503d30d0d06ec39fd9",
+    "web/status.js": "5b84fa6455076ec8db1f54d4a6f3579099beec3cb27e376d1e2d722cc70418e0",
+}
 
 
 def _previous(path):
     actual = inventory(path)
     normalized = {name: hashlib.sha256((path/name).read_bytes().replace(b"\r\n",b"\n")).hexdigest()
                   for name in actual}
-    return normalized == PREVIOUS_RHYTHMIC_AUTO or normalized == PREVIOUS_RHYTHMIC_EXPORT or normalized == PREVIOUS or (
+    return normalized == PREVIOUS_MODEL_ROUTER or normalized == PREVIOUS_RHYTHMIC_AUTO or normalized == PREVIOUS_RHYTHMIC_EXPORT or normalized == PREVIOUS or (
         normalized.keys() == PREVIOUS.keys() and
         normalized["__init__.py"] in PREVIOUS_EDITOR_SHA
         and normalized["web/status.js"] == PREVIOUS_STATUS_SHA)
@@ -177,18 +182,23 @@ def _install_package(comfy, source, dest, upgrade):
             print(f"Preserved prior diagnostics: {backup}")
 
 
-def install(portable, repo=ROOT, *, upgrade=False, nodes_only=False, rhythmic=False):
-    if nodes_only and rhythmic:
-        raise ValueError('Choose nodes-only or rhythmic workflow')
+def install(portable, repo=ROOT, *, upgrade=False, nodes_only=False, rhythmic=False, routed=False):
+    if sum((nodes_only, rhythmic, routed)) > 1:
+        raise ValueError("Choose one workflow installation mode")
     comfy = Path(portable).resolve() / "ComfyUI"
     if not (comfy / "main.py").is_file() or not (comfy / "custom_nodes").is_dir():
         raise ValueError("Supply the existing ComfyUI_windows_portable directory")
     source = repo / "comfy/custom_nodes" / PACKAGE
     dest = comfy / "custom_nodes" / PACKAGE
     workflow = repo / "comfy/workflows" / WORKFLOW
-    target = comfy / "user/default/workflows" / workflow_name(repo, rhythmic=rhythmic)
-    payload = (json.dumps(rhythmic_workflow(json.loads(workflow.read_text(encoding="utf-8-sig"))),
-                          indent=2, ensure_ascii=False) + "\n").encode("utf-8") if rhythmic else (workflow.read_bytes() if not nodes_only else b"")
+    target = comfy / "user/default/workflows" / workflow_name(repo, rhythmic=rhythmic, routed=routed)
+    if routed:
+        from gtrg_model_workflow import model_workflow
+        graph = rhythmic_workflow(model_workflow(json.loads(workflow.read_text(encoding="utf-8-sig"))))
+    elif rhythmic:
+        graph = rhythmic_workflow(json.loads(workflow.read_text(encoding="utf-8-sig")))
+    payload = ((json.dumps(graph, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+               if routed or rhythmic else workflow.read_bytes() if not nodes_only else b"")
     if not nodes_only and target.exists() and target.read_bytes() != payload:
         raise ValueError(f"Existing workflow differs; preserve your edits: {target}")
     _install_package(comfy, source, dest, upgrade)
@@ -208,9 +218,12 @@ if __name__ == "__main__":
     options = parser.add_mutually_exclusive_group()
     options.add_argument("--nodes-only", action="store_true", help="Do not install or modify any workflow")
     options.add_argument("--rhythmic-workflow", action="store_true", help="Install the additive rhythmic editorial canvas")
+    options.add_argument("--model-router-workflow", action="store_true",
+                         help="Install the GTRG/ASMO LTX Video and LTX-2 selector with rhythmic editing")
     args = parser.parse_args()
     try:
-        package, workflow = install(args.portable, upgrade=args.upgrade, nodes_only=args.nodes_only, rhythmic=args.rhythmic_workflow)
+        package, workflow = install(args.portable, upgrade=args.upgrade, nodes_only=args.nodes_only,
+                                    rhythmic=args.rhythmic_workflow, routed=args.model_router_workflow)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     print(f"Installed: {package}")

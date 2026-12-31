@@ -53,14 +53,15 @@ def test_exact_recovered_adapter_install(tmp_path):
     fn.decorator_list=[]
     scope.update(BASELINE="prompt_only",GUIDED_PROFILES=("beat_guided",))
     exec(compile(ast.Module(body=[fn],type_ignores=[]),"controller.py","exec"),scope)
-    assert set(scope["INPUT_TYPES"](None)["required"]["model"][0])==set(scope["PROFILES"])
+    assert set(scope["INPUT_TYPES"](None)["required"]["model"][0])==set(scope["ROUTED_MODELS"])
 
     # Execute only the graph compiler functions from the exact patched source,
     # not Comfy modules or model loaders.
     import copy
     import json
     from test_gtrg_full_canvas_capture import projection, workflow
-    scope.update(copy=copy,Path=Path,HERE=ROOT/"comfy/phase4",load=lambda path:json.loads(path.read_text()))
+    scope.update(copy=copy,Path=Path,HERE=ROOT/"comfy/phase4",load=lambda path:json.loads(path.read_text()),
+                 LTX2_ENCODER="gemma_3_12B_it_fp4_mixed.safetensors")
     names={"compile_alternate_av","verify_alternate_av_canvas","capture_selected_canvas","capture_canvas","graph"}
     tree=ast.parse(continuation)
     for node in tree.body:

@@ -11,7 +11,7 @@ import uuid
 
 from .storage import (accepted, assemble, atomic_json, digest, load, save_scene,
                       verify_inputs, checkpoint_quality, validate_audio_length)
-from .timeline import LTX, LTX_DISTILLED, LTX25, ALTERNATE_AV_MODELS, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, request_clock
+from .timeline import LTX, LTX_DISTILLED, LTX2, LTX25, ALTERNATE_AV_MODELS, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, ROUTED_MODELS, request_clock
 from .motion import (BASELINE, GUIDED, SEMANTIC, GUIDED_PROFILES, BeatTracks, add_motion_route, cue_times,
                      measured_guide_evidence, reference_downscale, LORA)
 
@@ -20,6 +20,7 @@ LTX25_UNET = str(Path("distilled") / LTX25)
 LTX25_CLIP = "gemma4-12b-with-proj-ltx-2.5-Q2_K.gguf"
 LTX25_VIDEO_VAE = "ltx-2.5-video-vae-conv-bf16.safetensors"
 LTX25_AUDIO_VAE = "ltx-2.5-audio-vae-bf16.safetensors"
+LTX2_ENCODER = "gemma_3_12B_it_fp4_mixed.safetensors"
 LOCK = threading.Lock()
 ACTIVE = set()
 
@@ -27,7 +28,11 @@ ACTIVE = set()
 
 def preflight_model_files(model, folder_paths):
     """Reject missing compatible components before reserving the run."""
-    if model in ALTERNATE_AV_MODELS:
+    if model == LTX2:
+        for kind, name in (("checkpoints", LTX2), ("text_encoders", LTX2_ENCODER)):
+            if not folder_paths.get_full_path(kind, name):
+                raise ValueError(f"Selected LTX-2 component is missing: {name}")
+    elif model in ALTERNATE_AV_MODELS:
         required = (("checkpoints",model),) if model == LTX_DISTILLED else (
             ("unet",LTX25_UNET),("clip",LTX25_CLIP),
             ("vae",LTX25_VIDEO_VAE),("vae",LTX25_AUDIO_VAE))
@@ -289,7 +294,7 @@ class Continuous:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required":{"inputs":("AAO_CONFIG",),"model":([LTX, LTX_DISTILLED, *FAST_MODELS, LTX25],),
+        return {"required":{"inputs":("AAO_CONFIG",),"model":([*ROUTED_MODELS],),
                 "duration":("FLOAT",{"default":4.0,"min":2.0,"max":400.0,"tooltip":"Total video duration across all scenes, in seconds."}),
                 "fps":("INT",{"default":24,"min":1,"max":120}),
                 "scenes":("INT",{"default":2,"min":1,"max":20}),
@@ -311,6 +316,8 @@ class Continuous:
             if not output_path:
                 raise ValueError("Missing scene checkpoint")
             return {"ui":{"text":[output_path]},"result":(output_path,)}
+        if model not in ROUTED_MODELS:
+            raise ValueError("Select an LTX Video 2B or original LTX-2 19B model")
         import av
         import folder_paths
         from server import PromptServer
@@ -728,8 +735,8 @@ def compile_alternate_av(prompt, controller, model):
         return graph
     ckpt,enc,audio = (one(k) for k in ("CheckpointLoaderSimple","LTXAVTextEncoderLoader","LTXVAudioVAELoader"))
     for ident in (ckpt,enc,audio):
-        if connected[ident]["inputs"].get("ckpt_name") not in (LTX,LTX_DISTILLED):
-            raise ValueError("Select an original LTX 2.3 A/V production canvas")
+        if connected[ident]["inputs"].get("ckpt_name") not in (LTX,LTX_DISTILLED,LTX2):
+            raise ValueError("Select a compatible LTX A/V production canvas")
     cond = one("LTXVConditioning")
     latent = one("LTXVImgToVideoInplace")
     concat = one("LTXVConcatAVLatent")
@@ -740,9 +747,11 @@ def compile_alternate_av(prompt, controller, model):
     args("LTXVConcatAVLatent")["video_latent"]=[latent,0]
     args("SamplerCustomAdvanced")["latent_image"]=[concat,0]
     args("VAEDecodeTiled")["samples"]=[separated,0]
-    if model == LTX_DISTILLED:
+    if model in (LTX_DISTILLED, LTX2):
         for ident in (ckpt,enc,audio):
             connected[ident]["inputs"]["ckpt_name"]=model
+        if model == LTX2:
+            connected[enc]["inputs"]["text_encoder"] = LTX2_ENCODER
         return graph
     graph[ckpt]={"class_type":"UnetLoaderGGUF","inputs":{"unet_name":LTX25_UNET}}
     graph[enc]={"class_type":"CLIPLoaderGGUF","inputs":{"clip_name":LTX25_CLIP,"type":"ltxv"}}
@@ -785,7 +794,7 @@ def verify_alternate_av_canvas(canvas, model):
         ("LTXVSeparateAVLatent","av_latent","SamplerCustomAdvanced",0),
         ("VAEDecodeTiled","samples","LTXVSeparateAVLatent",0)):
         require(target,port,source,slot)
-    if model == LTX_DISTILLED:
+    if model in (LTX_DISTILLED, LTX2):
         require("CFGGuider","model","CheckpointLoaderSimple")
         require("LTXVImgToVideoInplace","vae","CheckpointLoaderSimple",2)
         require("VAEDecodeTiled","vae","CheckpointLoaderSimple",2)
@@ -794,6 +803,8 @@ def verify_alternate_av_canvas(canvas, model):
         for kind in ("CheckpointLoaderSimple","LTXAVTextEncoderLoader","LTXVAudioVAELoader"):
             if canvas[one(kind)]["inputs"].get("ckpt_name")!=model:
                 raise ValueError("Alternate FP8 checkpoint mismatch")
+        if model == LTX2 and canvas[encoder]["inputs"].get("text_encoder") != LTX2_ENCODER:
+            raise ValueError("Wrong LTX-2 text encoder")
     else:
         require("CFGGuider","model","UnetLoaderGGUF")
         if canvas[one("UnetLoaderGGUF")]["inputs"]["unet_name"].replace(chr(92),"/")!=LTX25_UNET.replace(chr(92),"/"):
@@ -878,12 +889,12 @@ def capture_selected_canvas(prompt, controller, model):
     # Replace the joint A/V branch by a video-only LTXV 2B branch.
     # Keep controller, audio timing, checkpoints, prompt, ASMO gate and export.
     ckpt = one("CheckpointLoaderSimple")
-    if reachable[ckpt]["inputs"]["ckpt_name"] not in (LTX, *FAST_MODELS):
+    if reachable[ckpt]["inputs"]["ckpt_name"] not in (LTX, LTX2, *FAST_MODELS):
         raise ValueError("Unrecognized source checkpoint")
     reachable[ckpt]["inputs"]["ckpt_name"] = model
     enc = one("LTXAVTextEncoderLoader")
     for kind in ("LTXAVTextEncoderLoader", "LTXVAudioVAELoader"):
-        if args(kind).get("ckpt_name") not in (LTX, *FAST_MODELS):
+        if args(kind).get("ckpt_name") not in (LTX, LTX2, *FAST_MODELS):
             raise ValueError("Unrecognized joint A/V loader checkpoint")
     candidate[enc] = {"class_type":"CLIPLoader", "inputs":{
         "clip_name":FAST_ENCODER, "type":"ltxv"}}

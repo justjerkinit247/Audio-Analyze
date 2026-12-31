@@ -3,6 +3,11 @@
 Gospel Twerk Reel Generator - independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.18.0-alpha.1 - 2026-12-31
+
+- Add a GTRG/ASMO ComfyUI model selector for LTX Video 0.9.6 2B distilled/dev and original LTX-2 19B distilled. The generated editor switches the visible checkpoint, text encoder, scheduler and latent connections. It retains ASMO, scene continuation, original audio and optional rhythmic export.
+- Add guarded workflow installation and missing-model checks. The first-generation 2B distilled model is the default. CPU graph and simulated editor tests cover switching. Live ComfyUI registration and GPU rendering remain unverified. ASMO version unchanged.
+
 ## 0.17.0-alpha.2 - 2026-12-28
 
 - Repair the connected IC-LoRA latent canvas before the child render is submitted: read the selected motion LoRA header, align seed, latent and track dimensions to the reference grid, retain the existing decoded-output scaler and fail early on unsupported connections or dimensions. The reported 288x512 latent with a 320x576 guide now uses 320x576 internally and retains 288x512 output. The saved editor and ASMO behavior are unchanged.
