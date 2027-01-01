@@ -139,11 +139,22 @@ PREVIOUS_MODEL_ROUTER = {
 }
 
 
+
+# Exact preceding package, allowing an in-place, backed-up frontend upgrade.
+PREVIOUS_CONTINUOUS_ROUTER = {
+    "__init__.py": "67991944ced19db7bb011ea0514863d1d856240f89b77e461f43b79738059d1b",
+    "web/status.js": "5b84fa6455076ec8db1f54d4a6f3579099beec3cb27e376d1e2d722cc70418e0",
+    "web/rhythmic.js": "55eb47a021e859ff67d165eb05b5719b411c9ed2549993503d30d0d06ec39fd9",
+    "web/model_routes.js": "0140df6ed38618d3d2b8663c785aa1e269a80938d7f010274040d9cbb39dedb5",
+    "web/model_router.js": "dd1296e1140cf29b0f7a02ab8ed0790c47d1c0a47a91d06ad749ce9f3b5b707b",
+}
+
+
 def _previous(path):
     actual = inventory(path)
     normalized = {name: hashlib.sha256((path/name).read_bytes().replace(b"\r\n",b"\n")).hexdigest()
                   for name in actual}
-    return normalized == PREVIOUS_MODEL_ROUTER or normalized == PREVIOUS_RHYTHMIC_AUTO or normalized == PREVIOUS_RHYTHMIC_EXPORT or normalized == PREVIOUS or (
+    return normalized == PREVIOUS_CONTINUOUS_ROUTER or normalized == PREVIOUS_MODEL_ROUTER or normalized == PREVIOUS_RHYTHMIC_AUTO or normalized == PREVIOUS_RHYTHMIC_EXPORT or normalized == PREVIOUS or (
         normalized.keys() == PREVIOUS.keys() and
         normalized["__init__.py"] in PREVIOUS_EDITOR_SHA
         and normalized["web/status.js"] == PREVIOUS_STATUS_SHA)

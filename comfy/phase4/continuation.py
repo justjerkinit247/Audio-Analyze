@@ -11,7 +11,7 @@ import uuid
 
 from .storage import (accepted, assemble, atomic_json, digest, load, save_scene,
                       verify_inputs, checkpoint_quality, validate_audio_length)
-from .timeline import LTX, LTX_DISTILLED, LTX2, LTX25, ALTERNATE_AV_MODELS, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, ROUTED_MODELS, request_clock
+from .timeline import LTX, LTX_DISTILLED, LTX2, LTX25, ALTERNATE_AV_MODELS, FAST, FAST_DEV, FAST_MODELS, FAST_ENCODER, ROUTED_MODELS, continuous_model_choices, is_auto_model, resolve_auto_model, request_clock
 from .motion import (BASELINE, GUIDED, SEMANTIC, GUIDED_PROFILES, BeatTracks, add_motion_route, cue_times,
                      measured_guide_evidence, reference_downscale, LORA)
 
@@ -84,6 +84,8 @@ def run_root(directory):
 
 
 def graph(config, root, index):
+    if config.get("auto_model"):
+        return compile_auto_scene(config, root, index)
     profile = config.get("motion_profile", BASELINE)
     if profile not in (BASELINE, *GUIDED_PROFILES):
         raise ValueError("Unknown motion profile")
@@ -124,6 +126,82 @@ def graph(config, root, index):
             raise ValueError("Guided motion requires exactly one render attempt until retry capture is verified")
         return add_motion_route(recipe,profile)
     return recipe
+
+
+
+def compile_auto_scene(config, root, index):
+    """Build a child render using the selected local components."""
+    spec = config["auto_model"]
+    if config.get("motion_profile", BASELINE) != BASELINE:
+        raise ValueError("Automatic LTX routing supports prompt_only motion")
+    base = dict(config, model=LTX)
+    base.pop("auto_model")
+    recipe = graph(base, root, index)
+    family = spec["family"]
+
+    def node(kind, **inputs):
+        return dict(class_type=kind, inputs=inputs)
+
+    if family.startswith("ltxv096"):
+        recipe["4"] = node("CheckpointLoaderSimple", ckpt_name=spec["model"])
+        recipe["20"] = node("CLIPLoader", clip_name=spec["text_encoder"], type="ltxv")
+        recipe["9"]["inputs"].update(model=["4", 0], positive=["5", 0], negative=["5", 1],
+                                     cfg=1.0 if family.endswith("distilled") else 3.0)
+        recipe["10"] = node("LTXVScheduler", steps=8 if family.endswith("distilled") else 20,
+                            max_shift=2.05, base_shift=0.95, stretch=True, terminal=0.1,
+                            latent=["23", 0])
+        recipe["11"]["inputs"]["latent_image"] = ["23", 0]
+        recipe["3"]["inputs"]["samples"] = ["11", 0]
+    elif family in ("ltx23_dev", "ltx23_distilled", "ltx2_distilled"):
+        recipe["4"] = node("CheckpointLoaderSimple", ckpt_name=spec["model"])
+        recipe["20"] = node("LTXAVTextEncoderLoader", text_encoder=spec["text_encoder"],
+                            ckpt_name=spec["model"], device="default")
+        recipe["21"] = node("LTXVAudioVAELoader", ckpt_name=spec["model"])
+        recipe["9"]["inputs"].update(model=["4", 0], cfg=1.0)
+        if family == "ltx23_dev":
+            if spec.get("lora"):
+                recipe["22"] = node("LoraLoaderModelOnly", model=["4", 0],
+                                    lora_name=spec["lora"], strength_model=0.5)
+                recipe["9"]["inputs"]["model"] = ["22", 0]
+            else:
+                recipe["9"]["inputs"]["cfg"] = 3.0
+                recipe["10"] = node("LTXVScheduler", steps=20, max_shift=2.05, base_shift=0.95,
+                                    stretch=True, terminal=0.1, latent=["23", 0])
+    elif family == "ltx25_distilled":
+        model = spec["model"]
+        encoder = spec["text_encoder"]
+        recipe["4"] = (node("UnetLoaderGGUF", unet_name=model) if model.lower().endswith(".gguf")
+                       else node("UNETLoader", unet_name=model, weight_dtype="default"))
+        recipe["20"] = (node("CLIPLoaderGGUF", clip_name=encoder, type="ltxv")
+                        if encoder.lower().endswith(".gguf")
+                        else node("CLIPLoader", clip_name=encoder, type="ltxv"))
+        recipe["21"] = node("VAELoader", vae_name=spec["audio_vae"])
+        recipe["9"]["inputs"].update(model=["4", 0], cfg=1.0)
+        recipe["25"]["inputs"]["video_latent"] = ["23", 0]
+        recipe["8"]["inputs"]["sampler_name"] = "euler_ancestral"
+        recipe["video_vae"] = node("VAELoader", vae_name=spec["video_vae"])
+    else:
+        raise ValueError("Unsupported automatic LTX family")
+    if spec.get("video_vae") and family != "ltx25_distilled":
+        recipe["video_vae"] = node("VAELoader", vae_name=spec["video_vae"])
+    if "video_vae" in recipe:
+        recipe["23"]["inputs"]["vae"] = ["video_vae", 0]
+        recipe["3"]["inputs"]["vae"] = ["video_vae", 0]
+    if spec.get("audio_vae") and family != "ltx25_distilled":
+        recipe["21"] = node("VAELoader", vae_name=spec["audio_vae"])
+
+    # Submit only ancestors of the checkpoint saver. Unused model loaders must
+    # never be validated or loaded by ComfyUI.
+    needed = {}
+    def visit(ident):
+        if ident in needed:
+            return
+        needed[ident] = recipe[ident]
+        for value in recipe[ident]["inputs"].values():
+            if isinstance(value, list):
+                visit(value[0])
+    visit("save")
+    return needed
 
 
 def guided_capture_preflight(config, root):
@@ -294,7 +372,7 @@ class Continuous:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required":{"inputs":("AAO_CONFIG",),"model":([*ROUTED_MODELS],),
+        return {"required":{"inputs":("AAO_CONFIG",),"model":(continuous_model_choices(),),
                 "duration":("FLOAT",{"default":4.0,"min":2.0,"max":400.0,"tooltip":"Total video duration across all scenes, in seconds."}),
                 "fps":("INT",{"default":24,"min":1,"max":120}),
                 "scenes":("INT",{"default":2,"min":1,"max":20}),
@@ -316,7 +394,14 @@ class Continuous:
             if not output_path:
                 raise ValueError("Missing scene checkpoint")
             return {"ui":{"text":[output_path]},"result":(output_path,)}
-        if model not in ROUTED_MODELS:
+        auto_model = None
+        if is_auto_model(model):
+            import folder_paths
+            auto_model = resolve_auto_model(model, folder_paths)
+            if motion_profile != BASELINE:
+                raise ValueError("Automatic LTX routing supports prompt_only motion")
+            model = auto_model["clock_model"]
+        elif model not in ROUTED_MODELS:
             raise ValueError("Select a supported LTX model in AAOContinuous")
         import av
         import folder_paths
@@ -330,7 +415,8 @@ class Continuous:
                 raise ValueError("Automatic IC-LoRA guides require LTX 2.3 and exactly one attempt")
             if prompt and "output_path" in prompt[unique_id]["inputs"]:
                 raise ValueError("Use the dedicated LTX 2.3 automatic guide API, not a custom canvas")
-        preflight_model_files(model, folder_paths)
+        if auto_model is None:
+            preflight_model_files(model, folder_paths)
         # GTRG_FOLDER_SEEDS_V14: one independent scene per supplied image.
         multi_seed = len(inputs["seeds"]) > 1
         if multi_seed:
@@ -362,6 +448,8 @@ class Continuous:
                       windows=windows,adapter_hashes={p.name:digest(p) for p in
                       [*HERE.glob("*.py"),HERE/"native_recipe.json",HERE.parent/"asmo_loop.py",
                        HERE.parent/"nodes.py",HERE.parent/"pipeline_worker.py"]})
+        if auto_model is not None:
+            config["auto_model"] = auto_model
         config["motion_profile"] = motion_profile
         if motion_profile == SEMANTIC and any(w["count"] > 4*fps for w in windows):
             raise ValueError("Semantic pilot supports at most four seconds per scene")
@@ -373,7 +461,7 @@ class Continuous:
         if not source.is_dir():
             raise ValueError("Audio Analyze source directory is missing")
         config["repository_modules"] = {str(p.relative_to(source)):digest(p) for p in source.rglob("*.py")}
-        if prompt and "output_path" in prompt[unique_id]["inputs"]:
+        if auto_model is None and prompt and "output_path" in prompt[unique_id]["inputs"]:
             config["canvas"] = capture_selected_canvas(prompt, unique_id, model)
             config["canvas"][unique_id]["inputs"]["run_name"] = run_name
             from comfy_execution.graph import DynamicPrompt
@@ -384,9 +472,15 @@ class Continuous:
                         if node["class_type"] == "AAOASMOMotionLoop")
             capture_recipe(DynamicPrompt(canvas), gate, inputs)
 
-        if model in (*FAST_MODELS, *ALTERNATE_AV_MODELS) and "canvas" not in config:
+        if auto_model is None and model in (*FAST_MODELS, *ALTERNATE_AV_MODELS) and "canvas" not in config:
             raise ValueError("Open the full Version 1.4 FAST production workflow")
-        if model in FAST_MODELS:
+        if auto_model is not None:
+            child = compile_auto_scene(config, root, 1)
+            import nodes
+            missing = sorted({n["class_type"] for n in child.values()} - set(nodes.NODE_CLASS_MAPPINGS))
+            if missing:
+                raise ValueError("Missing ComfyUI nodes for selected LTX model: " + ", ".join(missing))
+        if model in FAST_MODELS and auto_model is None:
             config["render_size"] = fast_render_size(config["canvas"])
             orch = HERE.parent.parent/"ComfyUI_AudioAnalyze_Orchestration"
             config["orchestration_hashes"] = {p.name:digest(p) for p in orch.glob("*.py")}

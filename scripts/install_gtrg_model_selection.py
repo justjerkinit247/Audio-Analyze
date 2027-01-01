@@ -36,7 +36,7 @@ def replace_once(text, old, new):
         raise ValueError(f"Unexpected recovered adapter contract: {old}")
     return text.replace(old, new, 1)
 
-def compile_update(original, repo=ROOT):
+def compile_previous_update(original, repo=ROOT):
     """Only an exact recognized workstation pair is eligible for modification."""
     if {name:digest(original[name]) for name in FILES} != RECOVERED:
         raise ValueError("Installed adapter differs from the audited recovered pair; no files changed")
@@ -96,6 +96,63 @@ def compile_update(original, repo=ROOT):
     return {name:text.encode("utf-8") for name,text in changed.items()}
 
 
+
+def compile_update(original, repo=ROOT):
+    """Extend the audited routed adapter with local LTX component resolution."""
+    previous = compile_previous_update(original, repo)
+    continuation = previous["continuation.py"].decode("utf-8")
+    timeline = previous["timeline.py"].decode("utf-8")
+    source = (repo/"comfy/phase4/continuation.py").read_text(encoding="utf-8")
+    timeline_source = (repo/"comfy/phase4/timeline.py").read_text(encoding="utf-8")
+    marker = "# Local LTX model discovery and component resolution."
+    if timeline_source.count(marker) != 1:
+        raise ValueError("Missing local LTX model discovery source")
+    timeline += "\n\n" + marker + timeline_source.split(marker, 1)[1]
+    continuation = replace_once(continuation, "ROUTED_MODELS, request_clock",
+        "ROUTED_MODELS, continuous_model_choices, is_auto_model, resolve_auto_model, request_clock")
+    continuation = replace_once(continuation, "([*ROUTED_MODELS],)", "(continuous_model_choices(),)")
+    continuation = replace_once(continuation,
+        '        if model not in ROUTED_MODELS:\n            raise ValueError("Select a supported LTX model in AAOContinuous")\n        preflight_model_files(model, folder_paths)',
+        '        auto_model = None\n'
+        '        if is_auto_model(model):\n'
+        '            auto_model = resolve_auto_model(model, folder_paths)\n'
+        '            if motion_profile != BASELINE:\n'
+        '                raise ValueError("Automatic LTX routing supports prompt_only motion")\n'
+        '            model = auto_model["clock_model"]\n'
+        '        elif model not in ROUTED_MODELS:\n'
+        '            raise ValueError("Select a supported LTX model in AAOContinuous")\n'
+        '        if auto_model is None:\n'
+        '            preflight_model_files(model, folder_paths)')
+    continuation = replace_once(continuation, '        config["motion_profile"] = motion_profile',
+        '        if auto_model is not None:\n            config["auto_model"] = auto_model\n'
+        '        config["motion_profile"] = motion_profile')
+    continuation = replace_once(continuation,
+        '        if prompt and "output_path" in prompt[unique_id]["inputs"]:',
+        '        if auto_model is None and prompt and "output_path" in prompt[unique_id]["inputs"]:')
+    # The legacy compiler may use a different spelling for the canvas guard.
+    old_guard = 'if (model in (*FAST_MODELS,LTX_DISTILLED,LTX2) or (model == LTX25 and motion_profile == BASELINE)) and "canvas" not in config:'
+    continuation = replace_once(continuation, old_guard, 'if auto_model is None and ' + old_guard[3:])
+    continuation = replace_once(continuation,
+        '        if model in FAST_MODELS:\n            config["render_size"]',
+        '        if auto_model is None and model in FAST_MODELS:\n            config["render_size"]')
+    continuation = replace_once(continuation, 'def graph(config, root, index):',
+        'def graph(config, root, index):\n    if config.get("auto_model"):\n        return compile_auto_scene(config, root, index)')
+    continuation = replace_once(continuation, 'def capture_canvas(prompt, controller, model):',
+        function_source(source, "compile_auto_scene") + 'def capture_canvas(prompt, controller, model):')
+    continuation = replace_once(continuation, '        key = hashlib.sha256',
+        '        if auto_model is not None:\n'
+        '            child = compile_auto_scene(config, root, 1)\n'
+        '            import nodes\n'
+        '            missing = sorted({n["class_type"] for n in child.values()} - set(nodes.NODE_CLASS_MAPPINGS))\n'
+        '            if missing:\n'
+        '                raise ValueError("Missing ComfyUI nodes for selected LTX model: " + ", ".join(missing))\n'
+        '        key = hashlib.sha256')
+    changed = {"continuation.py": continuation, "timeline.py": timeline}
+    for name, value in changed.items():
+        compile(value, name, "exec")
+    return {name: value.encode("utf-8") for name, value in changed.items()}
+
+
 def matches_previous_receipt(backup, installed):
     """Recognize an unchanged previous installation using its backup and receipt."""
     try:
@@ -137,15 +194,15 @@ def install(portable, *, apply=False, repo=ROOT):
             current = compile_update(saved,repo)
             if original == current:
                 return {"status":"already_installed","backup":str(backup)}
-            # Reconstruct the exact preceding routed build from the audited backup.
-            prior = dict(current)
-            prior["timeline.py"] = prior["timeline.py"].replace(
+            prior = compile_previous_update(saved, repo)
+            older = dict(prior)
+            older["timeline.py"] = older["timeline.py"].replace(
                 b"ROUTED_MODELS = (*FAST_MODELS, LTX2, LTX, LTX_DISTILLED, LTX25)",
                 b"ROUTED_MODELS = (*FAST_MODELS, LTX2)")
-            prior["continuation.py"] = prior["continuation.py"].replace(
+            older["continuation.py"] = older["continuation.py"].replace(
                 b"Select a supported LTX model in AAOContinuous",
                 b"Select an LTX Video 2B or original LTX-2 19B model")
-            previous_routed = previous_routed or original == prior
+            previous_routed = previous_routed or original == prior or original == older
     prior_receipt = any(matches_previous_receipt(backup, original)
                         for backup in backups.glob("model-selection-*") if backup.is_dir())
     if baseline is not None and ({name:digest(original[name]) for name in FILES} in (previous_pair, previous_017_pair)

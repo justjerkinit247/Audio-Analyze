@@ -51,3 +51,71 @@ and [LTX-2](https://huggingface.co/Lightricks/LTX-2).
 The 19B model and its encoder require substantially more memory than the 2B
 route. The GTX 1070 runtime has not been validated for this route. No GPU
 render or actual ComfyUI frontend session was run during this change.
+
+## Automatic selection in the existing Rhythmic Video Editor
+
+The existing **AAOContinuous** node now offers `auto` and `auto::...` entries.
+Select an installed LTX file from the list, or select `auto` to choose the first
+complete supported local profile in the preferred order. Automatic routing
+uses `prompt_only` motion. The editor stays in place and the child render uses
+the selected model's encoder and VAE components. The saved legacy renderer
+connection is temporarily disconnected when selecting an automatic entry and
+restored when switching back.
+
+Close ComfyUI, pull the feature branch and run the existing installers from
+the repository. The first command checks the adapter and the second applies
+the backed-up update.
+
+```powershell
+$portable = "E:\Downloads\ComfyUI-Setup\ComfyUI_windows_portable"
+python scripts/install_gtrg_model_selection.py --portable $portable
+python scripts/install_gtrg_model_selection.py --portable $portable --apply
+python scripts/install_gtrg_diagnostics.py --portable $portable --nodes-only --upgrade
+```
+
+Restart ComfyUI and open your existing workflow. If the model uses a filename
+that cannot be identified, create `ComfyUI/user/gtrg_ltx_models.json` with an
+explicit local profile. Paths are relative to the corresponding ComfyUI model
+folder. For example
+
+```json
+{
+  "profiles": [
+    {
+      "name": "My LTX 2.3",
+      "family": "ltx23_distilled",
+      "source": "checkpoints",
+      "model": "my_ltx_2_3.safetensors",
+      "text_encoder": "gemma_3_12B_it_fp4_mixed.safetensors"
+    }
+  ]
+}
+```
+
+Supported families are `ltxv096_distilled`, `ltxv096_dev`,
+`ltx23_dev`, `ltx23_distilled`, `ltx2_distilled` and
+`ltx25_distilled`. Split 2.5 profiles use `diffusion_models` as the source
+and require `video_vae` and `audio_vae`. You can also specify a compatible
+`video_vae` for other families and an `audio_vae` for joint A/V families.
+An optional `lora` is supported for `ltx23_dev`. GGUF routes require the
+corresponding ComfyUI-GGUF nodes. Ambiguous or missing components stop before
+rendering. Renamed models must use a profile with the correct family.
+
+## Fast disk
+
+Launch the existing server with `scripts/Start-GTRG-FastDisk.ps1` and your
+portable root. The launcher passes `--fast-disk` and prioritizes the SSD
+model-path configuration. The setting belongs to the ComfyUI process and
+cannot be changed by the workflow. Inspect the running command line with
+
+```powershell
+Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" |
+  Where-Object { $_.CommandLine -match 'main\.py' } |
+  Select-Object ProcessId, CommandLine
+```
+
+You can also run `.\scripts\Start-GTRG-FastDisk.ps1 -InspectRunning` to inspect
+the running process without starting another server.
+
+Check for `--fast-disk` and absence of `--disable-fast-disk`. The latter
+overrides the former. Disk-backed loading may be slower on SATA storage.

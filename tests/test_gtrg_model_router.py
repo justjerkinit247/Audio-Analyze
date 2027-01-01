@@ -50,7 +50,7 @@ def test_routed_canvas_is_complete_and_preserves_gtrg_asmo(model):
 
 def test_model_choices_and_missing_components():
     choices = c.Continuous.INPUT_TYPES()["required"]["model"][0]
-    assert choices == [c.FAST, c.FAST_DEV, c.LTX2, c.LTX, c.LTX_DISTILLED, c.LTX25]
+    assert set(c.ROUTED_MODELS) <= set(choices) and "auto" in choices
     paths = SimpleNamespace(get_full_path=lambda kind, name: "present" if kind == "checkpoints" else None)
     with pytest.raises(ValueError, match="LTX-2 component is missing"):
         c.preflight_model_files(c.LTX2, paths)

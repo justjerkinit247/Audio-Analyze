@@ -79,6 +79,7 @@ def test_installer_recognizes_only_exact_previous_routed_build(tmp_path, monkeyp
         "continuation.py": b"Select an LTX Video 2B or original LTX-2 19B model",
         "timeline.py": b"ROUTED_MODELS = (*FAST_MODELS, LTX2)",
     }
+    monkeypatch.setattr(installer, "compile_previous_update", lambda original, repo: previous)
     for name, data in previous.items():
         (adapter / name).write_bytes(data)
     assert installer.install(tmp_path)["status"] == "ready"

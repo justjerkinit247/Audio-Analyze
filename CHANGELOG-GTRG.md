@@ -3,6 +3,12 @@
 Gospel Twerk Reel Generator - independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.18.0-alpha.3 — 2027-01-01
+
+- Add local LTX model discovery and component routing to the existing AAOContinuous node. Automatic selection resolves compatible encoders and VAEs and compiles only the selected child render path. Existing workflows remain in place.
+- Support explicit local profiles for renamed models and split LTX 2.5 components. Add guarded adapter and diagnostics upgrades. Automatic routing uses prompt-only motion.
+- Report fast-disk launch settings in the existing PowerShell launcher. CPU graph and discovery tests cover routing. Live ComfyUI and GPU performance remain unverified.
+
 ## 0.18.0-alpha.2 — 2027-01-01
 
 - Restore the native LTX 2.3 development and distilled and LTX 2.5 choices to AAOContinuous. The saved production workflow's LTX 2.3 selection was rejected by the routed-model allowlist.

@@ -2,10 +2,27 @@
 param(
     [string]$PortableRoot = (Join-Path $env:USERPROFILE 'Downloads\ComfyUI-Setup\ComfyUI_windows_portable'),
     [string[]]$ExtraModelPathsConfig = @(),
-    [string[]]$ComfyArguments = @()
+    [string[]]$ComfyArguments = @(),
+    [switch]$InspectRunning
 )
 
 $ErrorActionPreference = 'Stop'
+if ($InspectRunning) {
+    $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" |
+        Where-Object { $_.CommandLine -match 'ComfyUI' -and $_.CommandLine -match 'main\.py' })
+    if ($processes.Count -eq 0) {
+        Write-Host "No matching ComfyUI Python process found."
+    }
+    foreach ($process in $processes) {
+        [pscustomobject]@{
+            ProcessId = $process.ProcessId
+            FastDiskFlag = [bool]($process.CommandLine -match '(?:^|\s)--fast-disk(?:\s|$)')
+            DisableFastDiskFlag = [bool]($process.CommandLine -match '(?:^|\s)--disable-fast-disk(?:\s|$)')
+            CommandLine = $process.CommandLine
+        } | Format-List
+    }
+    return
+}
 # Prefer the SSD copies whenever duplicate model names exist.
 $ssdConfig = Join-Path (Split-Path $PSScriptRoot -Parent) 'config\gtrg-ssd-priority.yaml'
 if (!(Test-Path -LiteralPath $ssdConfig -PathType Leaf)) { throw "SSD priority config missing: $ssdConfig" }
@@ -26,6 +43,15 @@ if ($ExtraModelPathsConfig.Count -gt 0) {
     $arguments += $ExtraModelPathsConfig
 }
 $arguments += $ComfyArguments
+$conflicting = @($ComfyArguments | Where-Object { $_ -in @('--disable-dynamic-vram', '--cpu', '--gpu-only', '--highvram') })
+if ($conflicting.Count -gt 0) {
+    Write-Warning ("These flags can disable dynamic VRAM: " + ($conflicting -join ', '))
+}
+Write-Host "Starting ComfyUI with --fast-disk"
+Write-Host "Model path configuration: $($ExtraModelPathsConfig -join ', ')"
+Write-Host "Python: $python"
+Write-Host "ComfyUI: $main"
+Write-Host "Check the model storage policy line after a model loads."
 Push-Location -LiteralPath $PortableRoot
 try {
     & $python @arguments
