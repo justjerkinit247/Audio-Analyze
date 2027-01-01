@@ -1,6 +1,6 @@
 # GTRG visible diagnostics
 
-GTRG 0.14.0-alpha.7 / ASMO 0.6.0-alpha.4. This is integration, not a new learning algorithm or a replacement renderer.
+Current component versions are recorded in [versions.json](../versions.json); milestone history is in [CHANGELOG-GTRG.md](../CHANGELOG-GTRG.md). This is integration, not a new learning algorithm or a replacement renderer.
 
 Close ComfyUI after its queue is empty. From the repo run
 `python scripts/install_gtrg_diagnostics.py --portable <ComfyUI_windows_portable>`.
@@ -36,7 +36,7 @@ generation. Python contract tests are separate from actual workstation registrat
 browser polling and pose inference. References: [Comfy custom node properties](https://docs.comfy.org/custom-nodes/backend/server_overview),
 [frontend extension hooks](https://docs.comfy.org/custom-nodes/js/javascript_hooks).
 
-## Full-canvas restoration — draft, not approved to install
+## Full-canvas restoration - draft, not approved to install
 
 The original **GTRG ASMO V4 1.4 Production Reel - Motion Gate Repair** has 36 nodes
 and 62 links (uploaded SHA-256

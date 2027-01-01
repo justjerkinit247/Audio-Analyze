@@ -354,9 +354,311 @@ class GTRGClipDuration:
         return (float(seconds), int(fps))
 
 
+
+def _editorial_module(repo, name):
+    import importlib.util
+    path = repo / "src/audio_analyze" / (name + ".py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _editorial_job_directory(job):
+    import folder_paths
+    if not re.fullmatch(r"[a-f0-9]{32}", job):
+        raise ValueError("Invalid editorial job")
+    root = Path(folder_paths.get_output_directory()).resolve()
+    directory = (root / "GTRG_Rhythmic" / job).resolve()
+    if directory.parent != root / "GTRG_Rhythmic":
+        raise ValueError("Editorial job directory redirected")
+    return directory
+
+
+def _editorial_media(directory):
+    return {"filename": "edited.mp4", "subfolder": "GTRG_Rhythmic/" + directory.name,
+            "type": "output"}
+
+
+def _encode_editorial(repo, plan, path, directory):
+    engine = _editorial_module(repo, "gtrg_rhythmic_compositor")
+    target = directory / "edited.mp4"
+    result = engine.render_editorial_plan(plan, target)
+    if Path(result["path"]).resolve() != target or not target.is_file():
+        raise ValueError("Unexpected editorial export path")
+    (directory / "editorial_export.json").write_text(
+        json.dumps({"plan": str(path), **result}, indent=2, allow_nan=False), encoding="utf-8")
+    return result
+
+
+def _editorial_snapshot(job):
+    directory = _editorial_job_directory(job)
+    data = json.loads((directory / "status.json").read_text(encoding="utf-8"))
+    result = {"state": data["state"], "text": str(data.get("detail", ""))}
+    if data["state"] == "complete":
+        if not (directory / "edited.mp4").is_file() or not (directory / "editorial_export.json").is_file():
+            raise ValueError("Completed editorial artifacts missing")
+        result["video"] = _editorial_media(directory)
+    return result
+
+
+def _finish_editorial_after_run(request, repo, directory, sealed, timeout=14400):
+    """Never queue rendering or block ComfyUI's coordinator. One attempt only."""
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            latest = _snapshot(request["run_name"])
+            manifest = json.loads((Path(latest["path"]).parent / "manifest.json").read_text(encoding="utf-8"))
+            if manifest["key"] != request["run_key"]:
+                raise ValueError("Original run identity changed")
+            state = latest["status"].get("state")
+            if state in {"complete", "complete_draft"}:
+                break
+            if state not in {"pending", "submitting", "rendering", "assembling"}:
+                _observation_status(directory, "stopped", f"Original run state: {state}. No encoding.")
+                return
+            if time.monotonic() >= deadline:
+                _observation_status(directory, "timed_out", "Original run did not complete; no retry.")
+                return
+            time.sleep(3)
+
+        if any(_digest(path) != digest for path, digest in sealed.items()):
+            raise ValueError("Editorial source changed while waiting")
+        if _verified_video(latest) is None:
+            raise ValueError("Original run export unavailable")
+        _observation_status(directory, "encoding", "CPU editorial encoding in progress.")
+        engine = _editorial_module(repo, "gtrg_rhythmic_editor")
+        plan = engine.build_checkpoint_editorial_plan(
+            Path(latest["path"]).parent, repository=repo, **request["options"])
+        path = directory / "editorial_plan.json"
+        path.write_text(json.dumps(plan, indent=2, allow_nan=False), encoding="utf-8")
+        result = _encode_editorial(repo, plan, path, directory)
+        _observation_status(directory, "complete", f"Edited reel: {result['frames']} frames | {result['fps']} FPS")
+    except Exception as exc:
+        _observation_status(directory, "failed", str(exc)[:1000])
+
+
+def _schedule_editorial(request, repo):
+    # Same completed run and same settings reserve exactly one job.
+    job = hashlib.sha256(json.dumps(request, sort_keys=True, allow_nan=False).encode()).hexdigest()[:32]
+    directory = _editorial_job_directory(job)
+    sealed = {p: _digest(p) for p in (
+        repo / "src/audio_analyze/gtrg_rhythmic_editor.py",
+        repo / "src/audio_analyze/gtrg_rhythmic_compositor.py")}
+    try:
+        directory.mkdir(parents=True, exist_ok=False)
+    except FileExistsError:
+        return job
+    _observation_status(directory, "waiting", "Waiting for original GTRG run to complete.")
+    (directory / "request.json").write_text(json.dumps(request, indent=2), encoding="utf-8")
+    try:
+        threading.Thread(target=_finish_editorial_after_run, args=(request, repo, directory, sealed),
+                         daemon=True, name="GTRG-rhythmic-export").start()
+    except Exception as exc:
+        _observation_status(directory, "failed", str(exc)[:1000])
+        raise
+    return job
+
+
+class GTRGRhythmicEditor(_Fresh):
+    CATEGORY = "GTRG/Editorial"
+    FUNCTION = "execute"
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("editorial_plan",)
+    OUTPUT_NODE = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "inputs": ("AAO_CONFIG",),
+                "enabled": ("BOOLEAN", {"default": False}),
+                "base_clip_json": ("STRING", {
+                    "default": "",
+                    "multiline": True,
+                }),
+                "overlays_json": ("STRING", {
+                    "default": "[]",
+                    "multiline": True,
+                }),
+                "markers_path": ("STRING", {"default": ""}),
+                "duration": ("FLOAT", {
+                    "default": 10.0,
+                    "min": 0.5,
+                    "max": 120.0,
+                    "step": 0.1,
+                }),
+                "fps": ("INT", {
+                    "default": 24,
+                    "min": 1,
+                    "max": 60,
+                }),
+                "audio_start": ("FLOAT", {
+                    "default": 0.0,
+                    "min": 0.0,
+                    "step": 0.001,
+                }),
+                "overlay_seconds": ("FLOAT", {
+                    "default": 1.0,
+                    "min": 0.1,
+                    "max": 20.0,
+                    "step": 0.1,
+                }),
+                "fade_seconds": ("FLOAT", {
+                    "default": 0.25,
+                    "min": 0.0,
+                    "max": 5.0,
+                    "step": 0.05,
+                }),
+                "accent_frames": ("INT", {
+                    "default": 1,
+                    "min": 1,
+                    "max": 12,
+                }),
+                "sensitivity": ("FLOAT", {
+                    "default": 0.35,
+                    "min": 0.0,
+                    "max": 1.0,
+                    "step": 0.05,
+                }),
+                "black_flashes": ("BOOLEAN", {
+                    "default": False,
+                }),
+            },
+             "optional": {
+                "run": ("GTRG_RUN",),
+                "performance_accents": ("BOOLEAN", {"default": False}),
+                "accent_seconds": ("FLOAT", {"default": 0.5, "min": 0.04, "max": 5.0, "step": 0.05}),
+                "include_beat_grid": ("BOOLEAN", {"default": False}),
+            },
+        }
+
+    def execute(
+        self, inputs, enabled, base_clip_json,
+        overlays_json, markers_path, duration, fps,
+        audio_start, overlay_seconds, fade_seconds,
+        accent_frames, sensitivity, black_flashes, run=None,
+        performance_accents=False, accent_seconds=0.5, include_beat_grid=False,
+    ):
+        if not enabled:
+            return _result("", "Rhythmic Editor disabled.")
+
+        import importlib.util
+
+        repo = _repo(inputs)
+        module_path = repo / (
+            "src/audio_analyze/gtrg_rhythmic_editor.py"
+        )
+
+        spec = importlib.util.spec_from_file_location(
+            "gtrg_rhythmic_editor", module_path
+        )
+        engine = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(engine)
+
+        options = dict(overlay_seconds=overlay_seconds, fade_seconds=fade_seconds,
+                       accent_frames=accent_frames, sensitivity=sensitivity,
+                       black_flashes=black_flashes, performance_accents=performance_accents,
+                       accent_seconds=accent_seconds, include_beat_grid=include_beat_grid)
+        if run is not None:
+            if base_clip_json.strip() or overlays_json.strip() not in ("", "[]") or markers_path.strip():
+                raise ValueError("Select a linked run or manual metadata, not both")
+            latest = _snapshot(run["name"])
+            state = latest["status"].get("state")
+            if state in {"pending", "submitting", "rendering", "assembling"}:
+                manifest = json.loads((Path(latest["path"]).parent / "manifest.json").read_text(encoding="utf-8"))
+                request = {"status":"waiting_for_run", "run_name":latest["name"],
+                           "run_key":manifest["key"], "options":options}
+                report = _report_dir(repo) / "editorial_plan.json"
+                report.write_text(json.dumps(request, indent=2, allow_nan=False), encoding="utf-8")
+                return _result(str(report), "Editorial request ready; export can wait for generation.")
+            if _verified_video(latest) is None:
+                raise ValueError("Select a completed or active GTRG run")
+            plan = engine.build_checkpoint_editorial_plan(
+                Path(latest["path"]).parent, repository=repo, **options)
+        else:
+            base = json.loads(base_clip_json)
+            overlays = json.loads(overlays_json)
+            markers = json.loads(
+                _file(markers_path, "Audio markers").read_text(encoding="utf-8-sig"))
+            plan = engine.build_editorial_plan(
+                base_clip=base, overlays=overlays, markers=markers,
+                duration=duration, fps=fps, audio_start=audio_start, **options)
+        fps = plan["fps"]
+
+        directory = _report_dir(repo)
+        report = directory / "editorial_plan.json"
+
+        report.write_text(
+            json.dumps(plan, indent=2, allow_nan=False),
+            encoding="utf-8",
+        )
+
+        tracks = plan["tracks"]
+
+        message = (
+            f"Editorial plan: {plan['total_frames']} frames"
+            f" | {fps} FPS"
+            f" | {len(tracks['V2'])} overlays"
+            f" | {len(tracks['V3'])} accents"
+            f" | {report}"
+        )
+
+        return _result(str(report), message)
+
+
+class GTRGRhythmicExport(_Fresh):
+    """Opt-in CPU export, separate from original GTRG run artifacts."""
+    CATEGORY = "GTRG/Editorial"
+    FUNCTION = "execute"
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("video_path",)
+    OUTPUT_NODE = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "inputs": ("AAO_CONFIG",),
+            "editorial_plan": ("STRING", {"forceInput": True}),
+            "enabled": ("BOOLEAN", {"default": False}),
+        }}
+
+    def execute(self, inputs, editorial_plan, enabled):
+        if not enabled:
+            return _result("", "Rhythmic export disabled: no encoding.")
+        if not editorial_plan:
+            return _result("", "No editorial plan available: no encoding.")
+        import folder_paths
+        import importlib.util
+
+        repo = _repo(inputs)
+        path = _file(editorial_plan, "Editorial plan")
+        plan = json.loads(path.read_text(encoding="utf-8-sig"))
+        if plan.get("status") == "bypassed":
+            return _result("", "Editorial plan bypassed: no encoding.")
+        if plan.get("status") == "waiting_for_run":
+            job = _schedule_editorial(plan, repo)
+            return _result("", "Editorial export reserved; waiting for original run.",
+                           gtrg_editorial_job=[job])
+
+        root = Path(folder_paths.get_output_directory()).resolve()
+        subfolder = "GTRG_Rhythmic/" + uuid.uuid4().hex
+        directory = (root / subfolder).resolve()
+        if directory.parent.parent != root:
+            raise ValueError("Editorial output directory redirected")
+        directory.mkdir(parents=True, exist_ok=False)
+        target = directory / "edited.mp4"
+        result = _encode_editorial(repo, plan, path, directory)
+        return _result(str(target), f"Edited reel: {result['frames']} frames | {result['fps']} FPS\n{target}",
+                       gtrg_editorial_video=[{"filename": target.name, "subfolder": subfolder,
+                                                "type": "output"}])
+
+
 NODE_CLASS_MAPPINGS = {cls.__name__: cls for cls in (
-    GTRGDependencyGate, GTRGRunStatus, ASMOBodyMotionObserver, ASMOCumulativeEvaluator, GTRGClipDuration)}
+    GTRGDependencyGate, GTRGRunStatus, ASMOBodyMotionObserver, ASMOCumulativeEvaluator, GTRGClipDuration, GTRGRhythmicEditor, GTRGRhythmicExport)}
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "GTRGRhythmicExport": "GTRG | Rhythmic Export (CPU)",
+    "GTRGRhythmicEditor": "GTRG | Rhythmic Editor",
     "GTRGClipDuration": "GTRG | Clip Duration",
     "GTRGDependencyGate": "GTRG | Dependency Readiness",
     "GTRGRunStatus": "GTRG | Run Status",
@@ -371,6 +673,13 @@ def _register():
     if instance is None:
         return
     from aiohttp import web
+
+    @instance.routes.get("/gtrg/diagnostics/editorial")
+    async def editorial(request):
+        try:
+            return web.json_response(_editorial_snapshot(request.query.get("job", "")))
+        except (OSError, ValueError, TypeError, KeyError, UnicodeError):
+            return web.json_response({"text": "Editorial status unavailable"}, status=404)
 
     @instance.routes.get("/gtrg/diagnostics/status")
     async def status(request):
