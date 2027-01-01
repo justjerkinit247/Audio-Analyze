@@ -34,9 +34,12 @@ upgrade. The diagnostics command installs a separately named GTRG ASMO
 workflow and preserves existing workflows. Open the new **LTX Video and
 LTX-2** workflow after restarting ComfyUI. Select a model on its Continuous
 node to switch the render connections. Save the workflow after switching.
-The upgraded Continuous node offers the three models above. Older workflows
-remain on disk, and their LTX 2.3 and 2.5 selections require the previous
-adapter if they need to be reopened for a historical run.
+The generated model-router canvas switches between the three models above.
+The Continuous node also accepts LTX 2.3 development, LTX 2.3 distilled and
+LTX 2.5 in compatible production workflows, including the rhythmic editorial
+workflow. Use the corresponding production canvas for those selections. The
+installer preserves existing workflow files and backs up recognized adapter
+sources before upgrading.
 
 Checkpoints belong in `models/checkpoints` and text encoders in
 `models/text_encoders`, or in the corresponding configured model paths.

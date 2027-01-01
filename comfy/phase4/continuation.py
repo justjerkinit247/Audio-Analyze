@@ -317,7 +317,7 @@ class Continuous:
                 raise ValueError("Missing scene checkpoint")
             return {"ui":{"text":[output_path]},"result":(output_path,)}
         if model not in ROUTED_MODELS:
-            raise ValueError("Select an LTX Video 2B or original LTX-2 19B model")
+            raise ValueError("Select a supported LTX model in AAOContinuous")
         import av
         import folder_paths
         from server import PromptServer

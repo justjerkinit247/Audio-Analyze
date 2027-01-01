@@ -53,7 +53,7 @@ def compile_update(original, repo=ROOT):
     continuation = continuation.replace("model == FAST", "model in FAST_MODELS")
     edit("        # GTRG_FOLDER_SEEDS_V14:",
          "        if model not in ROUTED_MODELS:\n"
-         "            raise ValueError(\"Select an LTX Video 2B or original LTX-2 19B model\")\n"
+         "            raise ValueError(\"Select a supported LTX model in AAOContinuous\")\n"
          "        preflight_model_files(model, folder_paths)\n        # GTRG_FOLDER_SEEDS_V14:")
     edit('config["canvas"] = capture_canvas(prompt, unique_id, model)',
          'config["canvas"] = (capture_selected_canvas(prompt, unique_id, model)\n'
@@ -84,7 +84,7 @@ def compile_update(original, repo=ROOT):
         'LTX_DISTILLED = "ltx-2.3-22b-distilled-fp8.safetensors"\n'
         'LTX2 = "ltx-2-19b-distilled.safetensors"\n'
         'ALTERNATE_AV_MODELS = (LTX_DISTILLED, LTX2, LTX25)\n'
-        'ROUTED_MODELS = (*FAST_MODELS, LTX2)\nFAST_ENCODER =')
+        'ROUTED_MODELS = (*FAST_MODELS, LTX2, LTX, LTX_DISTILLED, LTX25)\nFAST_ENCODER =')
     timeline = replace_once(timeline, "def nearest(value):",
         "PROFILES[FAST_DEV] = replace(PROFILES[FAST], checkpoint=FAST_DEV)\n"
         "PROFILES[LTX_DISTILLED] = replace(PROFILES[LTX], checkpoint=LTX_DISTILLED)\n"
@@ -127,18 +127,29 @@ def install(portable, *, apply=False, repo=ROOT):
         "timeline.py":"84756a706ac5002e6c56aec7d41166f1f0855d0201daaf8929de93048365005b",
     }
     baseline = None
+    previous_routed = False
     for backup in backups.glob("model-selection-*"):
         if not all((backup/name).is_file() for name in FILES):
             continue
         saved = {name:(backup/name).read_bytes() for name in FILES}
         if {name:digest(saved[name]) for name in FILES} == RECOVERED:
             baseline = saved
-            if original == compile_update(saved,repo):
+            current = compile_update(saved,repo)
+            if original == current:
                 return {"status":"already_installed","backup":str(backup)}
+            # Reconstruct the exact preceding routed build from the audited backup.
+            prior = dict(current)
+            prior["timeline.py"] = prior["timeline.py"].replace(
+                b"ROUTED_MODELS = (*FAST_MODELS, LTX2, LTX, LTX_DISTILLED, LTX25)",
+                b"ROUTED_MODELS = (*FAST_MODELS, LTX2)")
+            prior["continuation.py"] = prior["continuation.py"].replace(
+                b"Select a supported LTX model in AAOContinuous",
+                b"Select an LTX Video 2B or original LTX-2 19B model")
+            previous_routed = previous_routed or original == prior
     prior_receipt = any(matches_previous_receipt(backup, original)
                         for backup in backups.glob("model-selection-*") if backup.is_dir())
     if baseline is not None and ({name:digest(original[name]) for name in FILES} in (previous_pair, previous_017_pair)
-                                 or prior_receipt):
+                                 or prior_receipt or previous_routed):
         changed = compile_update(baseline,repo)
     else:
         changed = compile_update(original,repo)

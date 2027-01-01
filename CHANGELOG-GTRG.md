@@ -3,6 +3,11 @@
 Gospel Twerk Reel Generator - independently versioned application and production integration.
 See [version policy](docs/versioning.md) and [current versions](versions.json).
 
+## 0.18.0-alpha.2 — 2027-01-01
+
+- Restore the native LTX 2.3 development and distilled and LTX 2.5 choices to AAOContinuous. The saved production workflow's LTX 2.3 selection was rejected by the routed-model allowlist.
+- Update the guarded adapter installer to recognize the exact preceding routed build from its audited backup. CPU tests cover saved model validation and child graph compilation. Live ComfyUI registration and GPU rendering remain unverified.
+
 ## 0.18.0-alpha.1 - 2026-12-31
 
 - Add a GTRG/ASMO ComfyUI model selector for LTX Video 0.9.6 2B distilled/dev and original LTX-2 19B distilled. The generated editor switches the visible checkpoint, text encoder, scheduler and latent connections. It retains ASMO, scene continuation, original audio and optional rhythmic export.

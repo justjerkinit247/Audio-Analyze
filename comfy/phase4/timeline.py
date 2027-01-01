@@ -39,7 +39,7 @@ ALTERNATE_AV_MODELS = (LTX_DISTILLED, LTX2, LTX25)
 FAST = "ltxv-2b-0.9.6-distilled-04-25.safetensors"
 FAST_DEV = "ltxv-2b-0.9.6-dev-04-25.safetensors"
 FAST_MODELS = (FAST, FAST_DEV)
-ROUTED_MODELS = (*FAST_MODELS, LTX2)
+ROUTED_MODELS = (*FAST_MODELS, LTX2, LTX, LTX_DISTILLED, LTX25)
 FAST_ENCODER = "t5xxl_fp8_e4m3fn_scaled.safetensors"
 PROFILES = {LTX: Profile(LTX, 8, 1, 9, 993, 32, (24,), ("last_frame_auto",)),
             LTX_DISTILLED: Profile(LTX_DISTILLED, 8, 1, 9, 993, 32, (24,), ("last_frame_auto",)),
